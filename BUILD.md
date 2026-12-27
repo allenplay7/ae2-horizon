@@ -6,6 +6,16 @@ The SDK build is pinned under `[package.metadata.horizon]`. From a clean checkou
 
 The release archive includes the Rust source, lockfile, data, visual assets and attribution notices. See the [Horizon SDK documentation](https://playhorizon.dev/docs/make-a-mod) and [NOTICE](NOTICE).
 
+## Storage performance check
+
+Use the same toolchain, profile and machine for both runs. This command optimizes the AE2 crate and runs only the manual benchmark.
+
+```powershell
+cargo test --locked --lib --config profile.test.package.ae2-horizon-drive.opt-level=2 storage_hot_paths -- --ignored --nocapture
+```
+
+Each number is the median of seven runs after a warm-up. Mounting uses empty test cells across eight priorities. The other cases use an already indexed inventory with 2,000 variants across 200 cells. They exclude host calls, loading block entities and rendering. Use the regular tests for correctness. There are no timing thresholds for CI.
+
 ## In-game check on Windows
 
 After building the package, run `pwsh -File scripts/smoke.ps1` with the pinned Nightly installed.

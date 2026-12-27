@@ -1,5 +1,17 @@
 # Onde paramos no AE2 Horizon
 
+## Otimização da prévia 13.1 · 27/12/2026
+
+O [convite a Thomas](https://github.com/gtlux34/ae2-horizon/issues/1#issuecomment-8130916863) foi publicado no tópico da API. Não é preciso reenviá-lo.
+
+- O índice em `grid.rs` agora registra apenas a posição recém-adicionada. A remoção ainda reconstrói as posições para respeitar os deslocamentos. Extrações usam a prioridade crescente e a ordem original em cada grupo. Leituras do estoque reutilizam o índice da operação, mas consultam novamente armazenamentos voláteis. Monitores e emissores com chave exata evitam ordenar todo o inventário.
+- `power.rs` reutiliza o mapa de blocos entre a descoberta da rede e o cálculo de canais na mesma consulta. Os filtros de exportação e a busca aproximada evitam alocações repetidas. A consulta pública de pilhas continua ordenada. Não há cache de conteúdo entre ticks.
+- O [teste manual](BUILD.md#storage-performance-check) compara a base `64904cf` com o mesmo teste adicionado e esta revisão. Medianas locais de sete execuções em Rust com o módulo do AE2 otimizado. Montar 100, 500 e 1.000 armazenamentos vazios passou de 0,318 / 5,915 / 22,200 ms para 0,009 / 0,071 / 0,123 ms. Consultar 64 quantidades em 2.000 variantes já indexadas passou de 3,175 para 0,006 ms. Esses números não incluem leitura do mundo, renderização ou tráfego de rede.
+- O próximo passo para medir em modpacks grandes é instrumentar a leitura das células dos drives e a montagem de `autocrafting::catalog` com muitos provedores e dois jogadores. Evite reaproveitar o estoque entre transações sem invalidar as alterações externas.
+- Passaram 121 testes Rust e a medição manual. Na Nightly 0342a42, o tanque de teste, a importação e a exportação mantiveram 750 mB após recarregar. O ME Requester Lite com Jade, JEI e as células químicas fabricou oito tábuas e recuperou a meta sem duplicação. Na Nightly 050b304, `scripts/smoke.ps1` passou com o diretório de recursos oficiais registrado do Minecraft 26.4.1 em `AE2_TEST_RESOURCES`. O SDK permanece em 0342a42.
+- O conjunto local atualizado é `Documents/Codex/2026-12-22/c/outputs/preview13.1/AE2-13.1-otimizado-Requester-Chemicals.zip`. O pacote anterior é de outra compilação. O perfil instalado e o catálogo não foram alterados.
+- Registros locais em `Documents/Codex/2026-12-22/c/work/p14/perf`. A revisão mantém a versão da API. Recompile os addons vinculados ao novo hash do AE2.
+
 ## Prévia 13.1 · 27/12/2026
 
 **Comece aqui.** Use `git pull --ff-only origin main`. A revisão `0.8.7-preview.13.1` inclui a [API 0.5](docs/API_05.md) e os dois PRs de allenplay7. O pedido é publicar código na main. Esta etapa não substitui o perfil do launcher nem atualiza o catálogo. Não monitore o pedido anterior sem solicitação.

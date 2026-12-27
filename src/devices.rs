@@ -293,9 +293,14 @@ pub fn tick(host:&mut dyn ServerHost,level:LevelRef){
                         let filter=watch(host,&data).and_then(|s|storage::display_key(host,&s));
                         let card=be.item_slot(host,0).ok().flatten().and_then(|s|Card::of(host,&s));
                         if card==Some(Card::Crafting){return filter.is_some_and(|key|autocrafting::crafting_now(host,level,&net,&key));}
-                        storage::Storage::from_network(host,level,&net).entries().into_iter()
-                            .filter(|(key,_)|filter.as_ref().is_none_or(|wanted|wanted==key||card==Some(Card::Fuzzy)&&wanted.id()==key.id()&&wanted.key_type()==key.key_type()))
-                            .map(|(_,count)|count).sum()
+                        let mut storage = storage::Storage::from_network(host, level, &net);
+                        match filter {
+                            Some(key) if card != Some(Card::Fuzzy) => storage.amount(&key),
+                            _ => storage.unsorted_entries().into_iter()
+                                .filter(|(key, _)| filter.as_ref().is_none_or(|wanted|
+                                    wanted.id() == key.id() && wanted.key_type() == key.key_type()))
+                                .map(|(_, count)| count).sum(),
+                        }
                     };
                     (amount>=i64::from(int(&data,LIMIT)))!=low
                 });

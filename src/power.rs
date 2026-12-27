@@ -257,7 +257,7 @@ impl Power {
                 continue;
             }
             let nodes = component(host, level, &keys, seed, &mut visited);
-            distribute(host, level, &nodes, &previous, &mut next);
+            distribute(host, level, &nodes, &keys, &previous, &mut next);
             if crate::api::has_effects() {
                 for &p in nodes.keys(){crate::api::run_upgrade_effects(host,level,p);}
             }
@@ -306,8 +306,9 @@ impl Power {
     }
 
     pub(crate) fn report(&self, host: &mut dyn ServerHost, level: LevelRef, pos: Pos) -> Option<Report> {
-        let nodes = component(host, level, &network_keys(host), pos, &mut HashSet::new());
-        let channels = Channels::read(host, level, &nodes)?;
+        let keys = network_keys(host);
+        let nodes = component(host, level, &keys, pos, &mut HashSet::new());
+        let channels = Channels::read(host, level, &nodes, &keys)?;
         let meter = self.0.lock().unwrap().get(host.dimension())
             .and_then(|dimension| dimension.meters.get(&pos)).copied().unwrap_or_default();
         let grid = GridPower::read(host, level, &nodes);
@@ -377,20 +378,22 @@ pub(crate) fn node_state(host: &mut dyn ServerHost, level: LevelRef, pos: Pos) -
     let nodes = component(host, level, &keys, pos, &mut HashSet::new());
     let grid = GridPower::read(host, level, &nodes);
     let powered = grid.creative || grid.available(host) > 0;
-    Some((powered, Channels::read(host, level, &nodes).is_some_and(|channels| channels.active(pos))))
+    Some((powered, Channels::read(host, level, &nodes, &keys).is_some_and(|channels| channels.active(pos))))
 }
 
 pub(crate) fn autocrafting_network(host: &mut dyn ServerHost, level: LevelRef, pos: Pos) -> Option<PoweredStorage> {
-    let nodes = component(host, level, &network_keys(host), pos, &mut HashSet::new());
-    let channels = Channels::read(host, level, &nodes)?;
+    let keys = network_keys(host);
+    let nodes = component(host, level, &keys, pos, &mut HashSet::new());
+    let channels = Channels::read(host, level, &nodes, &keys)?;
     if !channels.active(pos) { return None; }
     powered_storage(host, level, &nodes, &channels)
 }
 
 pub(crate) fn access_mounted(host: &mut dyn ServerHost, level: LevelRef, pos: Pos) -> Option<(PoweredStorage, u8)> {
     if level.block_state(host, pos)?.property(&host.block_states(), "powered").ok().flatten() != Some("true") { return None; }
-    let nodes = component(host, level, &network_keys(host), pos, &mut HashSet::new());
-    let channels = Channels::read(host, level, &nodes)?;
+    let keys = network_keys(host);
+    let nodes = component(host, level, &keys, pos, &mut HashSet::new());
+    let channels = Channels::read(host, level, &nodes, &keys)?;
     let mask = channels.mounts(pos);
     if mask == 0 { return None; }
     powered_storage(host, level, &nodes, &channels).map(|storage| (storage, mask))
@@ -416,8 +419,9 @@ pub(crate) fn wireless_machines(host: &dyn Host, level: LevelRef, ap: Pos) -> Ve
 
 pub(crate) fn wireless_access(host:&mut dyn ServerHost,level:LevelRef,link:Pos,location:[f64;3])
     ->Option<(PoweredStorage,crate::wireless::Signal)> {
-    let nodes=component(host,level,&network_keys(host),link,&mut HashSet::new());
-    let channels=Channels::read(host,level,&nodes)?;
+    let keys = network_keys(host);
+    let nodes=component(host,level,&keys,link,&mut HashSet::new());
+    let channels=Channels::read(host,level,&nodes,&keys)?;
     let signal=crate::wireless::nearest(location,nodes.iter().filter_map(|(&pos,&kind)|{
         if kind!=Kind::Access || !channels.active(pos) ||
             level.block_state(host,pos)?.property(&host.block_states(),"powered").ok().flatten()!=Some("true"){return None;}
@@ -443,8 +447,9 @@ pub(crate) struct SpatialGrid {
 
 /// The grid of the spatial block at `pos`, when it is online.
 pub(crate) fn spatial_network(host: &mut dyn ServerHost, level: LevelRef, pos: Pos) -> Option<SpatialGrid> {
-    let nodes = component(host, level, &network_keys(host), pos, &mut HashSet::new());
-    let channels = Channels::read(host, level, &nodes)?;
+    let keys = network_keys(host);
+    let nodes = component(host, level, &keys, pos, &mut HashSet::new());
+    let channels = Channels::read(host, level, &nodes, &keys)?;
     if !channels.active(pos) { return None; }
     let region = spatial_region(host, level, &nodes, &channels);
     let storage = powered_storage(host, level, &nodes, &channels)?;
@@ -625,7 +630,7 @@ struct Channels {
 }
 
 impl Channels {
-    fn read(host: &dyn Host, level: LevelRef, nodes: &BTreeMap<Pos, Kind>) -> Option<Self> {
+    fn read(host: &dyn Host, level: LevelRef, nodes: &BTreeMap<Pos, Kind>, keys: &HashMap<BlockKey, Kind>) -> Option<Self> {
         let mut network = grid::Network::new();
         let ids: BTreeMap<_, _> = nodes.keys().enumerate().map(|(i, &pos)| (pos, i as grid::NodeId)).collect();
         let cpus = autocrafting::clusters(host, level, nodes.iter().filter_map(|(&pos, &kind)| (kind == Kind::Cpu).then_some(pos)));
@@ -678,10 +683,9 @@ impl Channels {
         }
         // The two dense outer nodes of each linked ME tunnel pair (MEP2PTunnelPart:
         // DENSE_CAPACITY), between the blocks in front of its ends.
-        let keys = network_keys(host);
         let mut outers: HashMap<crate::p2p::End, grid::NodeId> = HashMap::new();
         for (&pos, &kind) in nodes {
-            for jump in tunnel_jumps(host, level, &keys, pos, kind) {
+            for jump in tunnel_jumps(host, level, keys, pos, kind) {
                 let Some(&far) = ids.get(&jump.far.front()) else { continue };
                 let mut outer = |end: crate::p2p::End| *outers.entry(end).or_insert_with(|| {
                     let id = next_id;
@@ -757,10 +761,11 @@ fn distribute(
     host: &mut dyn ServerHost,
     level: LevelRef,
     nodes: &BTreeMap<Pos, Kind>,
+    keys: &HashMap<BlockKey, Kind>,
     previous: &DimensionPower,
     next: &mut DimensionPower,
 ) {
-    let Some(channels) = Channels::read(host, level, nodes) else { return };
+    let Some(channels) = Channels::read(host, level, nodes, keys) else { return };
     let mut generated = 0;
     let channel_energy = channels.grid.used_channels.values().copied().sum::<u32>() * STEP * MILLI_AE / 128;
     let mut demand = channel_energy;

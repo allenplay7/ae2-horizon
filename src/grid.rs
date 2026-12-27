@@ -373,8 +373,9 @@ impl Network {
                 grid.nested_p2p = grid.nodes.iter().any(|n| self.outers.contains_key(n) || self.compressed.contains(n)) && grid.nodes.iter().any(|n| self.outer_nodes.contains(n));
                 // AdHocChannelUpdater: up to 8 devices work without a controller, more and none do.
                 let wanting: Vec<NodeId> = grid.nodes.iter().copied().filter(|n| self.kinds[n].requires_channel).collect();
-                if !grid.nested_p2p && self.channels_wanted(&grid.nodes) <= ad_hoc_channels() {
-                    grid.channels_in_use = self.channels_wanted(&grid.nodes) as u32;
+                let wanted = self.channels_wanted(&wanting);
+                if !grid.nested_p2p && wanted <= ad_hoc_channels() {
+                    grid.channels_in_use = wanted as u32;
                     for n in &grid.nodes {
                         grid.used_channels.insert(*n, grid.channels_in_use);
                         // calculateAdHocChannels: every connection carries them all.
@@ -702,18 +703,27 @@ impl<S: MeStorage> NetworkStorage<S> {
             .collect();
     }
 
+    // Appending to a priority never moves another mount's logical slot. Preserve
+    // the last-in-traversal lookup used by replace_places even for duplicate ids.
+    fn append_mount(&mut self, id: u64, priority: i32, storage: S) {
+        let priority = std::cmp::Reverse(priority);
+        let group = self.mounts.entry(priority).or_default();
+        let place = (priority, group.len());
+        group.push((id, storage));
+        let current = self.places.entry(id).or_insert(place);
+        *current = (*current).max(place);
+    }
+
     /// Adds a storage under the caller's id.
     pub fn mount(&mut self, id: u64, priority: i32, storage: S) {
-        self.mounts.entry(std::cmp::Reverse(priority)).or_default().push((id, storage));
-        self.replace_places();
+        self.append_mount(id, priority, storage);
         self.index = None;
     }
 
     /// Adds a storage whose contents change outside the network: always asked, never indexed.
     pub fn mount_volatile(&mut self, id: u64, priority: i32, storage: S) {
         self.volatile.insert(id);
-        self.mounts.entry(std::cmp::Reverse(priority)).or_default().push((id, storage));
-        self.replace_places();
+        self.append_mount(id, priority, storage);
     }
 
     pub fn unmount(&mut self, id: u64) -> Option<S> {
@@ -765,11 +775,12 @@ impl<S: MeStorage> NetworkStorage<S> {
         self.totals = totals;
     }
 
-    /// The storages that may hold `what`: the indexed ones and the volatile ones, highest priority first.
+    /// The storages that may hold `what`: the indexed ones and the volatile ones, in extraction order.
     fn holders(&self, what: &AeKey) -> Vec<u64> {
         let mut ids: Vec<u64> = self.index.as_ref().and_then(|i| i.get(what)).cloned().unwrap_or_default();
         ids.extend(self.volatile.iter().copied());
-        ids.sort_by_key(|id| self.places.get(id).copied());
+        // Lowest priority first, then original insertion order within that priority.
+        ids.sort_unstable_by_key(|id| self.places.get(id).map(|&(std::cmp::Reverse(p), slot)| (p, slot)));
         ids.dedup();
         ids
     }
@@ -840,20 +851,7 @@ impl<S: MeStorage> NetworkStorage<S> {
     pub fn extract(&mut self, what: &AeKey, amount: i64, mode: Actionable) -> i64 {
         self.ensure_index();
         let mut extracted = 0;
-        let holders = self.holders(what);
-        let mut order: Vec<u64> = Vec::with_capacity(holders.len());
-        let mut at = holders.len();
-        // `holders` is highest priority first: its runs of one priority, last to first, each kept in order.
-        while at > 0 {
-            let place = self.places.get(&holders[at - 1]).map(|p| p.0);
-            let mut start = at - 1;
-            while start > 0 && self.places.get(&holders[start - 1]).map(|p| p.0) == place {
-                start -= 1;
-            }
-            order.extend_from_slice(&holders[start..at]);
-            at = start;
-        }
-        for id in order {
+        for id in self.holders(what) {
             if extracted >= amount {
                 break;
             }
@@ -871,6 +869,17 @@ impl<S: MeStorage> NetworkStorage<S> {
     pub fn available_stacks(&self, out: &mut KeyCounter) {
         for (_, s) in self.storages() {
             s.available_stacks(out);
+        }
+    }
+
+    // A read-only view is valid only until the next mutation. Indexed totals
+    // can contain zeroes. Volatile mounts must be sampled on every request.
+    pub(crate) fn stock(&mut self) -> std::borrow::Cow<'_, KeyCounter> {
+        if self.volatile.is_empty() {
+            self.ensure_index();
+            std::borrow::Cow::Borrowed(&self.totals)
+        } else {
+            std::borrow::Cow::Owned(self.contents())
         }
     }
 
@@ -901,6 +910,42 @@ mod tests {
                 net.connect(i as u64 - 1, i as u64);
             }
         }
+    }
+
+    #[test]
+    fn indexed_reads_follow_volatile_changes_remounts_and_priority() {
+        let key = AeKey::item("minecraft:stone", "", 0, 0);
+        let cell = || {
+            let mut cell = BasicCellInventory::new(CellType::item_cell(StorageTier::ALL[0]),
+                &[], FuzzyMode::IgnoreAll, CellUpgrades::default(), &CellContents::default());
+            cell.insert(&key, 10, Actionable::Modulate);
+            cell
+        };
+        let mut net = NetworkStorage::new();
+        net.mount(7, i32::MAX, cell());
+        net.mount(5, i32::MIN, cell());
+        net.mount(1, i32::MIN, cell());
+        assert_eq!(net.stock().get(&key), 30);
+        net.mount_volatile(8, 0, cell());
+        assert_eq!(net.stock().get(&key), 40);
+        net.get_mut(8).unwrap().extract(&key, 2, Actionable::Modulate);
+        assert_eq!(net.stock().get(&key), 38);
+        assert_eq!(net.extract(&key, 23, Actionable::Simulate), 23);
+        assert_eq!(net.stock().get(&key), 38);
+        assert_eq!(net.extract(&key, 12, Actionable::Modulate), 12);
+        assert_eq!(net.get_mut(5).unwrap().amount_of(&key), 0);
+        assert_eq!(net.get_mut(1).unwrap().amount_of(&key), 8);
+        let moved = net.unmount(5).unwrap();
+        assert_eq!(net.get_mut(1).unwrap().amount_of(&key), 8);
+        net.mount(5, 0, moved);
+        assert_eq!(net.extract(&key, 11, Actionable::Modulate), 11);
+        assert_eq!(net.get_mut(8).unwrap().amount_of(&key), 5);
+        assert_eq!(net.stock().get(&key), 15);
+        net.unmount(8).unwrap();
+        assert_eq!(net.stock().get(&key), 10);
+        assert_eq!(net.extract(&key, 10, Actionable::Modulate), 10);
+        assert_eq!(net.stock().get(&key), 0);
+        assert!(net.contents().is_empty());
     }
 
     #[test]

@@ -639,9 +639,12 @@ fn run(host: &mut dyn ServerHost, level: LevelRef, event: &mut BlockEntityTickEv
             if unused != 0 && settings.has(Card::Crafting) {
                 let requester = Requester { pos: event.pos, face, mounted: mount.is_some() };
                 let mut storage = Storage::from_network(host, level, network);
-                let stock = if settings.craft_only { Vec::new() } else { storage.entries() };
+                let stock = if settings.craft_only { Vec::new() } else { storage.unsorted_entries() };
                 for key in filters.iter().cycle().skip(cycle as usize % filters.len()).take(filters.len()) {
-                    if stock.iter().any(|(stored, count)| *count > 0 && PartitionList::build(std::slice::from_ref(key), fuzzy).is_listed(stored)) { continue; }
+                    if !stock.is_empty() {
+                        let partition = PartitionList::build(std::slice::from_ref(key), fuzzy);
+                        if stock.iter().any(|(stored, count)| *count > 0 && partition.is_listed(stored)) { continue; }
+                    }
                     let Some(stack) = crate::storage::stack_for_key(host, key, 1) else { continue; };
                     let resource = ItemResource::of(&stack);
                     let room = (0..handler.size(host)).filter_map(|slot| {

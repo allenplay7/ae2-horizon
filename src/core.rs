@@ -463,6 +463,17 @@ impl Variants {
         }
     }
 
+    // Partition tests need only one match, even for thousands of component variants.
+    fn has_fuzzy(&self, key: &AeKey, mode: FuzzyMode) -> bool {
+        match self {
+            Self::Unordered(m) => !m.is_empty(),
+            Self::Fuzzy(m) => {
+                let (lower, upper) = fuzzy_bounds(key, mode);
+                m.keys().any(|k| k.1.damage > upper && k.1.damage <= lower)
+            }
+        }
+    }
+
     /// `findFuzzy`: an unordered map has no damage to search by, so it answers everything. A
     /// fuzzy map answers the keys whose damage lies in the mode's range for `key`'s damage
     /// (`FuzzySearch.makeLowerBound`/`makeUpperBound`: above the upper bound, up to the lower).
@@ -631,7 +642,7 @@ impl PartitionList {
         match self {
             Self::Default => false,
             Self::Precise(list) => list.get(key) > 0,
-            Self::Fuzzy(list, mode) => !list.find_fuzzy(key, *mode).is_empty(),
+            Self::Fuzzy(list, mode) => list.lists.get(&key.primary_key()).is_some_and(|v| v.has_fuzzy(key, *mode)),
         }
     }
 
@@ -1107,6 +1118,21 @@ mod tests {
         other.add(&dirt, 3);
         c.remove_all(&other);
         assert_eq!(c.get(&dirt), -3);
+    }
+
+    #[test]
+    fn fuzzy_partition_membership_matches_all_search_modes() {
+        let stone = |tag| AeKey::item("minecraft:stone", tag, 0, 0);
+        let keys = [pick(0), pick(900), stone("a"), stone("b")];
+        let mut stock = KeyCounter::new();
+        for key in &keys { stock.add(key, 1); }
+        for mode in FuzzyMode::VALUES {
+            let partition = PartitionList::build(&keys, Some(mode));
+            for key in [stone("other"), AeKey::item("minecraft:dirt", "", 0, 0), pick(0), pick(1),
+                        pick(390), pick(391), pick(780), pick(781), pick(1170), pick(1171), pick(1561)] {
+                assert_eq!(partition.is_listed(&key), !stock.find_fuzzy(&key, mode).is_empty());
+            }
+        }
     }
 
     #[test]

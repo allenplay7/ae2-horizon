@@ -348,6 +348,46 @@ impl MeStorage for CreativeCell {
     fn is_preferred_for(&self,key:&AeKey)->bool { self.0.contains(key) }
     fn as_any(&mut self)->&mut dyn std::any::Any {self}
 }
+// Compare revisions with the same profile. Timings are diagnostic, not CI thresholds.
+#[test]
+#[ignore = "manual storage benchmark"]
+fn storage_hot_paths() {
+    use std::{hint::black_box, time::Instant};
+    fn measure(name: &str, mut work: impl FnMut()) {
+        work();
+        let mut times = [0; 7];
+        for t in &mut times {
+            let start = Instant::now();
+            work();
+            *t = start.elapsed().as_nanos();
+        }
+        times.sort_unstable();
+        eprintln!("{name} median {} ns", times[3]);
+    }
+    let mut storage = Storage { cells: Vec::new(), external: Vec::new(), network: NetworkStorage::new() };
+    for size in [100, 500, 1000] {
+        measure(&format!("mount {size}"), || {
+            let mut network = NetworkStorage::new();
+            for id in 0..size {
+                network.mount(id, (id % 8) as i32, CreativeCell(Vec::new()));
+            }
+            black_box(network);
+        });
+    }
+    let keys: Vec<_> = (0..2000).map(|n| AeKey::item("minecraft:stone", &format!("v{n}"), 0, 0)).collect();
+    for (i, chunk) in keys.chunks(10).enumerate() {
+        storage.network.mount(i as u64, (i % 8) as i32, Box::new(CreativeCell(chunk.to_vec())));
+    }
+    assert_eq!(storage.unsorted_entries().len(), keys.len());
+    measure("64 exact counts", || {
+        for k in &keys[..64] { assert_eq!(storage.amount(black_box(k)), i64::from(i32::MAX)); }
+    });
+    measure("list 2000 variants", || { black_box(storage.unsorted_entries()); });
+    measure("64 simulated inserts", || {
+        for k in &keys[..64] { assert_eq!(storage.network.insert(black_box(k), 1, Actionable::Simulate), 1); }
+    });
+}
+
 #[test]
 fn amounts_span_multiple_creative_cells_without_u32_truncation() {
     let key = AeKey::item("minecraft:stone", "", 0, 0);
@@ -691,11 +731,12 @@ impl Storage {
     }
 
     pub(crate) fn amount(&mut self, key: &AeKey) -> i64 {
-        self.network.contents().get(key)
+        self.network.stock().get(key)
     }
 
     pub(crate) fn unsorted_entries(&mut self) -> Vec<(AeKey, i64)> {
-        self.network.contents().iter().map(|(key, count)| (key.clone(), count)).collect()
+        self.network.stock().iter().filter(|&(_, count)| count != 0)
+            .map(|(key, count)| (key.clone(), count)).collect()
     }
 
     pub(crate) fn entries(&mut self) -> Vec<(AeKey, i64)> {

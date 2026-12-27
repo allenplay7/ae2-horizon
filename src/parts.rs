@@ -393,7 +393,7 @@ fn update_monitor(host: &mut dyn ServerHost, level: LevelRef, network: &PoweredS
     let mut monitor = read_monitor(data, face);
     let Some(key) = monitor.key.clone() else { return };
     let mut storage = Storage::from_network(host, level, network);
-    let amount = storage.entries().into_iter().find(|(stored, _)| *stored == key).map_or(0, |(_, count)| count);
+    let amount = storage.amount(&key);
     if amount == monitor.amount { return; }
     monitor.amount = amount;
     if let Some(entity) = host.block_entity(level, pos) { let _ = entity.merge_data(host, monitor_patch(face, &monitor)); }
