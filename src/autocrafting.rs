@@ -1075,6 +1075,24 @@ pub(crate) fn level_tick(host: &mut dyn ServerHost, level: LevelRef) {
     }
 }
 
+// A repeated click from another viewer must never toggle the state back.
+fn pause_request(paused: bool, button: i32) -> Option<bool> {
+    match (paused, button) {
+        (false, 2) => Some(true),
+        (true, 3) => Some(false),
+        _ => None,
+    }
+}
+
+#[test]
+fn concurrent_pause_and_resume_are_idempotent() {
+    assert_eq!(pause_request(false, 2), Some(true));
+    assert_eq!(pause_request(true, 2), None);
+    assert_eq!(pause_request(true, 3), Some(false));
+    assert_eq!(pause_request(false, 3), None);
+    assert_eq!(pause_request(true, 1), None);
+}
+
 fn cpu_action(host: &mut dyn ServerHost, level: LevelRef, pos: Pos, action: i32) {
     let Some(network) = power::autocrafting_network(host, level, pos) else { return; };
     let Some(cluster) = network.cpus.iter().find(|cluster| cluster.members.contains(&pos)) else { return; };
@@ -1086,11 +1104,12 @@ fn cpu_action(host: &mut dyn ServerHost, level: LevelRef, pos: Pos, action: i32)
         let job = Job::read(&data)?;
         Some((cpu, data, job))
     }) else { return; };
-    match action {
-        1 => job.cancel(),
-        2 if !job.paused => job.paused = true,
-        3 if job.paused => job.paused = false,
-        _ => return,
+    if action == 1 {
+        job.cancel();
+    } else if let Some(paused) = pause_request(job.paused, action) {
+        job.paused = paused;
+    } else {
+        return;
     }
     job.write(&mut data);
     save_cpu(host, cpu, data);

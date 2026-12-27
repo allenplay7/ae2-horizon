@@ -8,6 +8,8 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("mekanism", type=Path, help="Mekanism: Horizon Edition v0.6.0 source")
 parser.add_argument("destination", type=Path, help="New staging directory")
+parser.add_argument("--tank-test", action="store_true",
+                    help="Use the local AE2 SDK and include the native test instead of staging a release")
 args = parser.parse_args()
 source = args.mekanism.resolve()
 out = args.destination.resolve()
@@ -24,6 +26,8 @@ for name, digest in expected.items():
     if hashlib.sha256(text.encode()).hexdigest() != digest:
         parser.error(f"Review changes to {name} before porting this adapter to another version")
     files[name] = text
+if args.tank_test and not (source / "src/generated/blocks.json").is_file():
+    parser.error("Use the full v0.6.0 source checkout for tests, including src/generated/blocks.json")
 files["lib.rs"] += """
 mod ae2_ports;
 mod ae2_adapter;
@@ -57,4 +61,16 @@ for name, text in files.items():
     (out / "src" / name).write_text(text, encoding="utf8", newline="\n")
 shutil.copyfile(root / "src/api/ports.rs", out / "src/ae2_ports.rs")
 shutil.copyfile(root / "examples/mekanism_adapter/ae2_adapter.rs.in", out / "src/ae2_adapter.rs")
+if args.tank_test:
+    test = (root / "examples/mekanism_adapter/tank_test.rs.in").read_text(encoding="utf8")
+    with (out / "src/transfer.rs").open("a", encoding="utf8", newline="\n") as f:
+        f.write(test)
+    manifest = out / "Cargo.toml"
+    sdk = (root / ".horizon/sdk/api/crates/horizon-mod-api").resolve(strict=True)
+    before = 'horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }'
+    after = 'horizon-mod-api = { features = ["testing"], path = "' + sdk.as_posix() + '" }'
+    text = manifest.read_text(encoding="utf8")
+    if text.count(before) != 1:
+        parser.error("Unexpected SDK declaration in the test manifest")
+    manifest.write_text(text.replace(before, after), encoding="utf8", newline="\n")
 print(out)

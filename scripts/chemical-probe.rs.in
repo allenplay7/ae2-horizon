@@ -48,8 +48,8 @@ const GAS: &str = "mekanism:oxygen";
 #[mod_api::horizon_mod]
 impl Hooks for Probe {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
-        let barrel=r.block_key("minecraft:barrel");
-        r.block_capability(&RESOURCE_PORT,&barrel,|_,at,_,be|{
+        let tank_block=r.block_key("ae2:sky_stone_chest");
+        r.block_capability(&RESOURCE_PORT,&tank_block,|_,at,_,be|{
             be.filter(|_|at.side==Some(Direction::East)).map(|_|Box::new(Tank(at)) as Box<dyn ResourcePort>)
         });
     }
@@ -61,7 +61,7 @@ impl Hooks for Probe {
         let Some(port) = level.capability(h, &ME_RESOURCE_GRID, [0,140,1], None) else { return; };
         let Some(before) = port.count(h, KIND, GAS) else { return; };
         let Ok(file) = ConfigPath::new("chemical-test.txt") else { return; };
-        if level.block(h,[-2,140,0]).is_some_and(|b| b.id(h)=="minecraft:barrel"){
+        if level.block(h,[-2,140,0]).is_some_and(|b| b.id(h)=="ae2:sky_stone_chest"){
             let _=h.world_data_files().write(&file,format!("bus={before}").as_bytes());
             return;
         }

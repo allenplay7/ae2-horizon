@@ -2,6 +2,10 @@
 
 Prévia `0.8.7-preview.13.1` para Horizon [Nightly 0342a42](https://github.com/horizon-rust/horizon/commit/0342a42bd8279d6d5ba4b06ef6f3271b797f5667) de 25/12/2026, Minecraft 26.4.1. A referência para esta linha do jogo é o [AE2 NeoForge 26.4.1-alpha](https://modrinth.com/mod/ae2/version/4pgZQmq7). Atualize o jogo antes de substituir o pacote antigo. Deixe apenas uma versão do AE2 em `horizon-mods`.
 
+## Correções de CPU e terminais na revisão 13.1
+
+Obrigado a [allenplay7](https://github.com/allenplay7) pelas contribuições [#10](https://github.com/gtlux34/ae2-horizon/pull/10) e [#11](https://github.com/gtlux34/ae2-horizon/pull/11). A CPU conserva os dados de tela ao salvar um trabalho. Pausar e retomar têm comandos distintos. Atualize cliente e servidor juntos. Os terminais carregam nomes, ícones e o índice de receitas em lotes. Durante a primeira indexação, a ordem dos itens pode mudar e uma transferência de receita pode precisar de outra tentativa.
+
 ## API 0.5 e células químicas
 
 A revisão 13.1 inclui um [addon de exemplo](examples/ae2_chemicals) e um [guia de integração com o Mekanism](docs/API_05.md). O exemplo acrescenta cinco células de 1k a 256k. Uma Interface ME pode receber ou fornecer recursos personalizados a outros mods por transação. Terminais e barramentos reconhecem recipientes e máquinas que oferecem o novo contrato.

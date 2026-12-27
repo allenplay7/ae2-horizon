@@ -82,3 +82,16 @@ cargo horizon-mod check $newPackage
 Repeat for the Requester and run `scripts/check-addons.py` on the new pair. Keep the
 originals separate. The packaging script verifies the sources, manifests and original
 archive entries. Never apply it to signed downloads or copy a scan from another build.
+
+## Resource API 0.5 regression checks
+
+Use the [chemical cells example](docs/API_05.md). To build the separate test mod, follow the status fixture instructions above with `scripts/chemical-probe.rs.in` as `src/lib.rs` and `src/api/ports.rs` as `src/ports.rs`. Keep the ID `ae2_status_check`. Place the resulting test package next to the matching AE2 and chemical cells packages in a temporary directory. Run `pwsh -File scripts/chemicals.ps1 -Packages <directory>`. The fixture adds a test tank on the east side of a sky stone chest, exercises the three buses and the Interface, and checks the cell after restarting without the probe. It generates and consumes resources in a disposable test world.
+
+The native tank test uses a separate source checkout at [v0.6.0](https://github.com/thomasxd24/horizon-mekanism/tree/v0.6.0), including the generated JSON files omitted by the launcher. Run the following from the AE2 project with the pinned SDK present.
+
+```powershell
+python scripts/prepare-mekanism.py ../horizon-mekanism target/mekanism-test --tank-test
+cargo test --manifest-path target/mekanism-test/Cargo.toml --lib -- ae2_tank_round_trip
+```
+
+The test calls the native tank handler using the SDK fake host. It covers tank limits, chemical identity and transaction rollback. A live native client with the adapter still needs testing. Use a separate destination without `--tank-test` to stage the integration for a native build.

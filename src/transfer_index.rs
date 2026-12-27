@@ -81,7 +81,12 @@ mod index {
     static STATE: Mutex<State> = Mutex::new(EMPTY);
 
     pub(crate) fn reset() { *STATE.lock().unwrap() = EMPTY; }
-    pub(crate) fn invalidate() { STATE.lock().unwrap().dirty = true; }
+    pub(crate) fn invalidate() {
+        let mut state = STATE.lock().unwrap();
+        state.dirty = true;
+        state.index = None;
+        state.deferred = 0;
+    }
     pub(crate) fn request() { STATE.lock().unwrap().requested = true; }
 
     pub(crate) fn advance(host: &dyn mod_api::ServerHost) {
@@ -97,9 +102,8 @@ mod index {
             }
             state.deferred = 0;
             let Ok(new) = Index::read() else { *state = EMPTY; return };
-            if state.index.as_ref().is_none_or(|old| old.buf != new.buf) {
-                state.index = Some(new);
-            }
+            // Invalidation drops stale recipe IDs, even when no terminal is open.
+            state.index = Some(new);
             state.dirty = false;
             return;
         }

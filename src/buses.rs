@@ -592,11 +592,14 @@ fn run(host: &mut dyn ServerHost, level: LevelRef, event: &mut BlockEntityTickEv
             }else{Vec::new()};
         let budget=budget.saturating_mul(info.per_unit);
         let start=cycle as usize % candidates.len().max(1);
+        // Skip unrelated resources cheaply. Open at most one network snapshot
+        // per pass, rotating the first eligible tank on subsequent ticks.
         for (key,n) in candidates.iter().cycle().skip(start).take(candidates.len()){
             if key.key_type()!=crate::core::KeyType::Custom(info.id) ||
                 (import && !filter.is_empty() && filter.is_listed(key)==settings.has(Card::Inverter)){continue;}
             let mut snapshot=Storage::from_network(host,level,network);
             if crate::api::move_resource(host,network,&mut snapshot,&port,key,(*n).min(i64::from(budget)) as u32,import)>0{return;}
+            break;
         }
     }
     if let Some(handler)=fluids {

@@ -1,8 +1,18 @@
 # Onde paramos no AE2 Horizon
 
+## Prévia 13.1 · 27/12/2026
+
+**Comece aqui.** Use `git pull --ff-only origin main`. A revisão `0.8.7-preview.13.1` inclui a [API 0.5](docs/API_05.md) e os dois PRs de allenplay7. O pedido é publicar código na main. Esta etapa não substitui o perfil do launcher nem atualiza o catálogo. Não monitore o pedido anterior sem solicitação.
+
+- [#10](https://github.com/gtlux34/ae2-horizon/pull/10) preserva os slots da CPU ao gravar trabalhos e separa os comandos de pausa e retomada. Atualize os dois lados do jogo. O teste de cliques repetidos cobre a decisão do servidor. Ainda falta reproduzir duas pessoas olhando simultaneamente a mesma CPU.
+- [#11](https://github.com/gtlux34/ae2-horizon/pull/11) reparte a resolução de ícones, traduções e a leitura de receitas entre ticks. O catálogo local é descartado ao trocar de conexão e as IDs de receitas expiram ao invalidar o índice. Em outra versão do SDK, confira a assinatura de `Host::recipes_of_type` em `src/transfer_index.rs`. O host ainda entrega a lista inicial inteira. Não há medição nova em um modpack grande.
+- Gere o [addon de células](examples/ae2_chemicals) com `python scripts/new-addon.py --example ae2_chemicals`. O tipo `appmek:chemical` usa mB, 125 por AE, 8.000 por byte e cinco tipos por célula. A lista de 63 químicos exclui os quatro radioativos, entradas desconhecidas e o marcador vazio. Os barramentos, a bancada e o terminal consomem o contrato em `src/api/ports.rs`.
+- Use `scripts/prepare-mekanism.py` apenas para uma cópia de desenvolvimento da versão 0.6.0. O mod nativo distribuído não oferece a extensão. O adaptador foi verificado com o SDK 0342a42 e um teste do manipulador de tanque do próprio Mekanism. O cliente do Horizon usou um tanque de teste separado. Falta executar um jogo nativo recompilado com o adaptador, testar recipientes no cursor, química na fabricação, P2P químico e QIO.
+- Os registros desta etapa ficam em `Documents/Codex/2026-12-22/c/work/p14`. Veja `tests.log` (119 testes Rust), `native-check.log`, `ntest.log` e `merged-game.log`. A sonda é exclusiva de mundos descartáveis. Não instale `ae2_status_check.hmod` no perfil do usuário.
+
 ## Prévia 13 · 25/12/2026
 
-**Comece aqui.** Use `git pull --ff-only origin main`. A versão local é `0.8.7-preview.13`. O [pedido #4083](https://github.com/horizon-rust/horizon-mods/pull/4083) é da 12.1. [Nikita recebeu a resposta sobre os três pós](https://github.com/horizon-rust/horizon-mods/pull/4083#issuecomment-8081044699). Preserve as referências aos recursos do jogo. O usuário pediu para não acompanhar o PR. Não envie outra atualização ao catálogo sem novo pedido.
+A versão dessa etapa era `0.8.7-preview.13`. O [pedido #4083](https://github.com/horizon-rust/horizon-mods/pull/4083) é da 12.1. [Nikita recebeu a resposta sobre os três pós](https://github.com/horizon-rust/horizon-mods/pull/4083#issuecomment-8081044699). Preserve as referências aos recursos do jogo. O usuário pediu para não acompanhar o PR. Não envie outra atualização ao catálogo sem novo pedido.
 
 ### Ambiente e pacotes
 

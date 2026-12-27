@@ -216,10 +216,14 @@ impl Hooks for Mod {
     }
 
     fn client_connection_init(&self, _: &mut dyn ClientHost, _: &mut ClientConnectionInitEvent) {
+        self.terminal_ui.close();
+        self.terminal_ui.reload();
         terminal_view::reset_item_icons();
     }
 
     fn client_player_logging_out(&self, _: &mut dyn ClientHost, _: &mut ClientPlayerLoggingOutEvent) {
+        self.terminal_ui.close();
+        self.terminal_ui.reload();
         terminal_view::reset_item_icons();
     }
 

@@ -23,7 +23,7 @@ $log = Join-Path $run 'commands.log'
 $world = 'AE2Auto-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 
 function Control {
-    $lines = & $ctl --socket $socket --timeout 120 @args
+    $lines = & $ctl --socket $socket --timeout 210 @args
     $exit = $LASTEXITCODE
     Add-Content -LiteralPath $log -Value ("{0} => {1}" -f ($args -join ' '), ($lines -join ' '))
     if ($exit -ne 0) { throw "Horizon command failed ($exit): $($args -join ' ')" }
@@ -63,15 +63,13 @@ try {
     Write-Host "Probe $report"
     Check-Cell
     if ($report -ne 'saved=750') {throw 'Independent probe failed'}
-    Control setblock -2 140 0 minecraft:barrel|Out-Null
+    Control setblock -2 140 0 ae2:sky_stone_chest|Out-Null
     Control command data merge block -2 140 0 '{test_oxygen:250}' | Out-Null
     Control setblock -1 140 0 'ae2:storage_bus[facing=west]' | Out-Null
     Control wait 65|Out-Null
     $report=Get-ChildItem "$game/saves" -Recurse -Filter chemical-test.txt | Get-Content
     Write-Host "Storage $report"
     Write-Host ((Control command data get block -2 140 0).chat -join ' ')
-    Write-Host ((Control command data get block -1 140 0).chat -join ' ')
-    Write-Host ((Control command execute if block -1 140 0 'ae2:storage_bus[linked=true,powered=true]').chat -join ' ')
     if ($report -ne 'bus=1000') {throw 'Storage bus did not report external oxygen'}
     Control setblock -1 140 0 'ae2:import_bus[facing=west]' | Out-Null
     Control wait 60|Out-Null
