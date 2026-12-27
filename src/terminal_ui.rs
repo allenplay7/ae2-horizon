@@ -44,7 +44,7 @@ struct ClientState {
     preferences: Preferences,
     pane: Option<Pane>,
     view: Option<View>,
-    catalog: Option<Vec<CatalogEntry>>,
+    catalog: Catalog,
     craft_open: Option<terminal_view::CraftOpen>,
 }
 
@@ -493,7 +493,7 @@ impl TerminalUi {
     }
 
     pub(crate) fn reload(&self) {
-        self.0.lock().unwrap().catalog = None;
+        self.0.lock().unwrap().catalog = Catalog::default();
     }
 
     pub(crate) fn amount_open(&self) -> bool {
@@ -503,6 +503,11 @@ impl TerminalUi {
     pub(crate) fn tick(&self, host: &mut dyn ClientHost) {
         let mut state = self.0.lock().unwrap();
         let ClientState { pane: Some(pane), view: Some(view), catalog, .. } = &mut *state else { return };
+        // Let the terminal use the server's order and search while names load.
+        // Notify the current pane once, when the complete localized index is ready.
+        if catalog.advance(host) {
+            pane.sequence = pane.sequence.saturating_add(1);
+        }
         let frozen = host.modifiers().shift() || pane.amount.is_some();
         if pane.frozen != frozen {
             pane.frozen = frozen;
@@ -511,7 +516,7 @@ impl TerminalUi {
         if pane.sequence == pane.sent || host.millis().saturating_sub(pane.edited_at) < SEARCH_DELAY {
             return;
         }
-        let catalog = catalog.get_or_insert_with(|| catalog_entries(host));
+        let catalog = catalog.ready.as_deref().unwrap_or_default();
         let search = pane.widgets.text_field(pane.search).map_or("", TextField::value).to_owned();
         let folded = search.trim().to_lowercase();
         let matching_ids = if folded.is_empty() || folded.starts_with('@') {
@@ -1064,19 +1069,47 @@ impl TerminalUi {
     }
 }
 
-fn catalog_entries(host: &dyn ClientHost) -> Vec<CatalogEntry> {
-    let mut entries: Vec<_> = host.item_keys().into_iter().take(CATALOG_LIMIT.min(3000))
-        .filter_map(|key| {
-            let item = key.id(host);
-            let id = terminal_view::item_registry_id(host, &item)?;
-            let stack = ItemStack::new(key, 1)?;
-            let name = terminal_view::display_component(host, &stack)
-                .and_then(|text| host.text_string(&text).ok())
-                .unwrap_or_else(|| terminal_view::default_name(&item, |key| host.translate(key)));
-            Some(CatalogEntry { id, name: name.to_lowercase() })
-        }).collect();
-    entries.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
-    entries
+// Horizon Infinity: keep the 3,000-entry upstream limit, but never translate
+// the entire registry in a single WASM hook. The cache is per client and is
+// discarded with its item keys on resource reload.
+#[derive(Default)]
+struct Catalog {
+    pending: Option<std::vec::IntoIter<ItemKey>>,
+    partial: Vec<CatalogEntry>,
+    ready: Option<Vec<CatalogEntry>>,
+}
+
+impl Catalog {
+    fn advance(&mut self, host: &dyn ClientHost) -> bool {
+        if self.ready.is_some() { return false; }
+        let start = host.millis();
+        let keys = self.pending.get_or_insert_with(|| {
+            host.item_keys().into_iter().take(CATALOG_LIMIT.min(3000)).collect::<Vec<_>>().into_iter()
+        });
+        for _ in 0..48 {
+            let Some(key) = keys.next() else { break };
+            if let Some(entry) = catalog_entry(host, key) {
+                self.partial.push(entry);
+            }
+            if host.millis().saturating_sub(start) >= 4 { break; }
+        }
+        if !keys.as_slice().is_empty() { return false; }
+        self.pending = None;
+        let mut entries = std::mem::take(&mut self.partial);
+        entries.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+        self.ready = Some(entries);
+        true
+    }
+}
+
+fn catalog_entry(host: &dyn ClientHost, key: ItemKey) -> Option<CatalogEntry> {
+    let item = key.id(host);
+    let id = terminal_view::item_registry_id(host, &item)?;
+    let stack = ItemStack::new(key, 1)?;
+    let name = terminal_view::display_component(host, &stack)
+        .and_then(|text| host.text_string(&text).ok())
+        .unwrap_or_else(|| terminal_view::default_name(&item, |key| host.translate(key)));
+    Some(CatalogEntry { id, name: name.to_lowercase() })
 }
 
 fn is_portable(screen: &ScreenView<'_>) -> bool { screen.menu.is_some_and(crate::portable::is_menu) }

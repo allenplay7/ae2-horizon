@@ -38,7 +38,6 @@ const CPU_DETAIL_SIZE: usize = 7;
 const CPU_PAGE_SIZE: usize = 18;
 const CPU_DATA_SLOTS: usize = 10 + CPU_PAGE_SIZE * CPU_DETAIL_SIZE;
 static CPU_PAGES: Mutex<Option<HashMap<(LevelRef, Pos), usize>>> = Mutex::new(None);
-static CPU_ITEMS: Mutex<Option<HashMap<u16, ItemKey>>> = Mutex::new(None);
 static MACHINE_TICKS: Mutex<Vec<(LevelRef, Machine, Pos)>> = Mutex::new(Vec::new());
 static CPU_ACTIONS: Mutex<Vec<(LevelRef, Pos, i32)>> = Mutex::new(Vec::new());
 
@@ -825,9 +824,11 @@ impl BlockEntityPart for Machine {
     fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut ScreenTooltipEvent<'_>) {
         if !matches!(self, Self::Cpu) || !(9.0..213.0).contains(&event.at[0]) || !(20.0..157.0).contains(&event.at[1]) { return; }
         let index = ((event.at[1] - 20.0) / 23.0) as usize * 3 + ((event.at[0] - 9.0) / 68.0) as usize;
-        let Some((item, counts)) = cpu_detail(host, event.data, index) else { return; };
-        let id = item.id(host);
-        event.lines.push(crate::terminal_view::default_name(&id, |key| host.translate(key)));
+        let Some((item, counts)) = cpu_detail(event.data, index) else { return; };
+        if let Some(item) = item {
+            let id = item.id(host);
+            event.lines.push(crate::terminal_view::default_name(&id, |key| host.translate(key)));
+        }
         for (key, count) in ["cpu_stored", "cpu_crafting", "cpu_scheduled"].into_iter().zip(counts) {
             let key = format!("gui.ae2.horizon.{key}");
             event.lines.push(format!("{} {count}", host.translate(&key).unwrap_or(key)));
@@ -967,10 +968,14 @@ fn draw_cpu(host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>, width: f32) 
     let scroller = if pages > 1 { "ae2:gui/big_scroller" } else { "ae2:gui/big_scroller_disabled" };
     event.draw.sprite(scroller, [0.0, 0.0, 12.0, 15.0], [x + 219.0, y + 19.0 + scroll, 12.0, 15.0], None);
     for i in 0..CPU_PAGE_SIZE {
-        let Some((item, [stored, crafting, scheduled])) = cpu_detail(host, event.data, i) else { continue; };
+        let Some((item, [stored, crafting, scheduled])) = cpu_detail(event.data, i) else { continue; };
         let left = x + 10.0 + (i % 3) as f32 * 68.0;
         let top = y + 20.0 + (i / 3) as f32 * 23.0;
-        event.draw.item(item, [left + 2.0, top + 3.0], 16.0);
+        if let Some(item) = item {
+            event.draw.item(item, [left + 2.0, top + 3.0], 16.0);
+        } else {
+            event.draw.text("…", [left + 5.0, top + 7.0], 0xff606060, false);
+        }
         let lines = [(stored, "S", 0xff30394c), (crafting, "C", 0xff187a39), (scheduled, "P", 0xff655197)];
         let mut line = 0;
         for (count, prefix, color) in lines {
@@ -999,22 +1004,13 @@ fn cpu_detail_count(data: &[i32]) -> usize { data.get(8).copied().unwrap_or(0).m
 
 fn cpu_page(data: &[i32]) -> usize { data.get(9).copied().unwrap_or(0).max(0) as usize }
 
-fn cpu_detail(host: &dyn ClientHost, data: &[i32], index: usize) -> Option<(ItemKey, [u32; 3])> {
+fn cpu_detail(data: &[i32], index: usize) -> Option<(Option<ItemKey>, [u32; 3])> {
     if index >= CPU_PAGE_SIZE || cpu_page(data) * CPU_PAGE_SIZE + index >= cpu_detail_count(data) { return None; }
     let start = 10 + index * CPU_DETAIL_SIZE;
     let detail = data.get(start..start + CPU_DETAIL_SIZE)?;
-    let mut cache = CPU_ITEMS.lock().unwrap();
-    let items = cache.get_or_insert_with(|| host.item_keys().into_iter().filter_map(|key| {
-        let id = crate::terminal_view::item_registry_id(host, &key.id(host))?;
-        Some((u16::try_from(id).ok()?, key))
-    }).collect());
-    let item = *items.get(&(detail[0] as u16))?;
+    let item = crate::terminal_view::item_icon(i32::from(detail[0] as u16));
     let counts = std::array::from_fn(|i| u32::from(detail[1 + i * 2] as u16) | (u32::from(detail[2 + i * 2] as u16) << 16));
     Some((item, counts))
-}
-
-pub(crate) fn reset_cpu_view() {
-    *CPU_ITEMS.lock().unwrap() = None;
 }
 
 pub(crate) fn reset_cpu_server() {

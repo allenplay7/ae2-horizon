@@ -23,8 +23,7 @@ fn fill_recipe(host: &mut dyn ServerHost, event: &MenuTransferEvent<'_>,remote:O
     let pos = remote.or_else(||event.pos.filter(|&pos| in_reach(host, event.player, level, pos, BLOCK))).ok_or(NotIntoMenu)?;
     let entity = host.block_entity(level, pos).ok_or(NotIntoMenu)?;
     let network = crate::cables::access(host, level, pos,BLOCK).ok_or(NotIntoMenu)?;
-    let recipes = host.recipes_of_type("minecraft:crafting");
-    let recipe = recipes.iter().find(|recipe| recipe.id == event.recipe).ok_or(NotIntoMenu)?;
+    let recipe = &crate::transfer_index::find(host, "minecraft:crafting", event.recipe).ok_or(NotIntoMenu)?;
     let slots = recipe_slots(recipe).ok_or(NotIntoMenu)?;
 
     let base=crafting_terminal::offset(host,level,pos);let grid = crafting_terminal::grid(host, entity,base,event.player);
