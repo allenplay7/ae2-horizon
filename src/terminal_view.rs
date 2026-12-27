@@ -1,6 +1,7 @@
 use crate::{pattern_terminal::PatternTerminals, terminal::Terminals, terminal_ui::TerminalUi};
 use mod_api::*;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, LazyLock, Mutex};
 
 pub(crate) const TITLE: &str = "block.ae2.terminal";
 pub(crate) const ROWS: u8 = 6;
@@ -342,6 +343,52 @@ impl IPayloadHandler for ViewHandler {
 
 pub(crate) fn item_registry_id(host: &dyn Host, name: &str) -> Option<i32> {
     host.registry_protocol_id(&Identifier::parse("minecraft:item").ok()?, &Identifier::parse(name).ok()?)
+}
+
+#[derive(Default)]
+struct ItemIcons {
+    keys: Option<std::vec::IntoIter<ItemKey>>,
+    known: HashMap<i32, ItemKey>,
+    requested: HashSet<i32>,
+    exhausted: bool,
+}
+
+static ITEM_ICONS: LazyLock<Mutex<ItemIcons>> = LazyLock::new(Default::default);
+
+pub(crate) fn item_icon(id: i32) -> Option<ItemKey> {
+    let mut icons = ITEM_ICONS.lock().unwrap();
+    let item = icons.known.get(&id).copied();
+    if item.is_none() && !icons.exhausted {
+        icons.requested.insert(id);
+    }
+    item
+}
+
+pub(crate) fn tick_item_icons(host: &dyn ClientHost) {
+    let mut icons = ITEM_ICONS.lock().unwrap();
+    if icons.requested.is_empty() { return; }
+    if icons.keys.is_none() {
+        // IDs are only meaningful after connection configuration has finished.
+        if item_registry_id(host, "minecraft:air").is_none() { return; }
+        icons.keys = Some(host.item_keys().into_iter());
+    }
+    let start = host.millis();
+    for _ in 0..48 {
+        let Some(key) = icons.keys.as_mut().and_then(Iterator::next) else {
+            icons.exhausted = true;
+            icons.requested.clear();
+            return;
+        };
+        if let Some(id) = item_registry_id(host, &key.id(host)) {
+            icons.known.insert(id, key);
+            icons.requested.remove(&id);
+        }
+        if icons.requested.is_empty() || host.millis().saturating_sub(start) >= 4 { break; }
+    }
+}
+
+pub(crate) fn reset_item_icons() {
+    *ITEM_ICONS.lock().unwrap() = ItemIcons::default();
 }
 
 pub(crate) fn namespace(id: &str) -> &str {

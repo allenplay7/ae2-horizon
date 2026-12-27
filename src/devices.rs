@@ -123,13 +123,6 @@ pub fn emitable(host:&dyn Host,level:LevelRef,pos:Pos)->Option<crate::core::AeKe
 fn watch(host:&dyn Host,data:&Compound)->Option<ItemStack>{
     if let Some(Tag::Compound(tag))=data.get(&FILTER.into()){ItemStack::from_nbt(host,tag)}else{None}
 }
-fn filter_icon(host:&dyn Host,id:i32)->Option<ItemKey>{
-    static LAST:Mutex<Option<(i32,ItemKey)>>=Mutex::new(None);
-    let mut last=LAST.lock().unwrap();
-    if let Some((n,k))=*last&&n==id&&crate::terminal_view::item_registry_id(host,&k.id(host))==Some(id){return Some(k);}
-    let k=host.item_keys().into_iter().find(|k|crate::terminal_view::item_registry_id(host,&k.id(host))==Some(id))?;
-    *last=Some((id,k));Some(k)
-}
 fn hit([x,y]:[f32;2],left:f32,top:f32,w:f32,h:f32)->bool{x>=left&&x<left+w&&y>=top&&y<top+h}
 fn button(draw:&mut dyn DrawContext,x:f32,y:f32,w:f32,label:&str){crate::terminal_ui::dialog_button(draw,[x,y,w,19.],label,[-1.,-1.]);}
 fn label(host:&dyn ClientHost,key:&str)->String{host.translate(&format!("gui.ae2.horizon.{key}")).unwrap_or_else(||key.into())}
@@ -259,7 +252,13 @@ impl BlockEntityPart for Device{
             EMITTER|ENERGY=>{
                 if self.id==EMITTER{
                     upgrades::draw_slots(host,d,[x,y],0,1);
-                    if let Some(&item)=e.data.get(4).filter(|&&n|n>=0)&&let Some(key)=filter_icon(host,item){d.item(key,[x+137.,y+40.],16.);}
+                    if let Some(&item) = e.data.get(4).filter(|&&n| n >= 0) {
+                        if let Some(key) = crate::terminal_view::item_icon(item) {
+                            d.item(key, [x + 137., y + 40.], 16.);
+                        } else {
+                            d.text("…", [x + 140., y + 44.], 0xff606060, false);
+                        }
+                    }
                 }
                 button(d,x-20.,y+16.,20.,if field(6)>0{if field(0)==1{"C+"}else{"C"}}else if field(0)==0{">="}else{"<"});
                 for (i,n) in ["+1","+10","+100","+1k","-1","-10","-100","-1k"].into_iter().enumerate(){button(d,x+20.+(i%4)as f32*35.,y+if i<4{17.}else{60.},33.,n);}

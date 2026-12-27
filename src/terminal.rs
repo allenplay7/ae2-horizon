@@ -103,6 +103,8 @@ impl Terminals {
         session.view.window = session.window;
         terminal_view::send_view(host, uuid, &session.view);
         self.sessions.lock().unwrap().insert(uuid, session);
+        #[cfg(target_arch = "wasm32")]
+        if crafting { crate::transfer_index::request(); }
         Some(crate::swing_and_consume(host, uuid, hand))
     }
 

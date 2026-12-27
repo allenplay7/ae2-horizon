@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod api;
+mod transfer_index;
 mod capabilities;
 mod devices;
 mod wireless;
@@ -210,7 +211,16 @@ impl Hooks for Mod {
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
         self.terminal_ui.tick(host);
+        terminal_view::tick_item_icons(host);
         self.toolbox.client_tick(host);
+    }
+
+    fn client_connection_init(&self, _: &mut dyn ClientHost, _: &mut ClientConnectionInitEvent) {
+        terminal_view::reset_item_icons();
+    }
+
+    fn client_player_logging_out(&self, _: &mut dyn ClientHost, _: &mut ClientPlayerLoggingOutEvent) {
+        terminal_view::reset_item_icons();
     }
 
     fn block_animate_tick(&self, host: &mut dyn ClientHost, event: &mut BlockAnimateTickEvent<'_>) {
@@ -230,7 +240,7 @@ impl Hooks for Mod {
 
     fn client_resources_reloaded(&self, _: &mut dyn ClientHost, _: &mut ClientResourcesReloadedEvent) {
         self.terminal_ui.reload();
-        autocrafting::reset_cpu_view();
+        terminal_view::reset_item_icons();
     }
 
     fn slot_highlight_draw(&self, host: &dyn ClientHost, event: &mut SlotHighlightDrawEvent<'_>) -> Flow {
@@ -441,6 +451,15 @@ impl Hooks for Mod {
         Flow::Continue
     }
 
+    fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
+        #[cfg(target_arch = "wasm32")]
+        if matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
+            transfer_index::advance(host);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (host, event);
+    }
+
     fn level_tick_post(&self, host: HostSide<'_>, event: &mut LevelTickPostEvent) {
         if let HostSide::Server(host) = host {
             self.glass.tick(host, event.level);
@@ -483,11 +502,15 @@ impl Hooks for Mod {
     }
 
     fn server_started(&self,host:&mut dyn ServerHost,_:&mut ServerStartedEvent){
+        #[cfg(target_arch = "wasm32")]
+        transfer_index::invalidate();
         grid::load_channels(host);
         ammo::load_weights(host);
     }
 
     fn datapack_sync(&self,h:&mut dyn ServerHost,e:&mut DatapackSyncEvent<'_>){
+        #[cfg(target_arch = "wasm32")]
+        transfer_index::invalidate();
         ammo::load_weights(h);
         for id in ["ae2:matter_cannon","ae2:transform"]{
             if !e.recipe_types.iter().any(|t|t==id){e.recipe_types.push(id.into());}
@@ -495,6 +518,8 @@ impl Hooks for Mod {
     }
 
     fn server_stopping(&self, _: &mut dyn ServerHost, _: &mut ServerStoppingEvent) {
+        #[cfg(target_arch = "wasm32")]
+        transfer_index::reset();
         self.compass.reset();
         autocrafting::reset_cpu_server();
         self.power.reset();

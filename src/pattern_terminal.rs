@@ -107,6 +107,8 @@ impl PatternTerminals {
             .and_then(|stack| patterns::layout(host, &stack)).map_or(Mode::Crafting, |pattern| pattern.mode);
         let session = Session { level, pos: click.pos, window, mode, query: Arc::new(Query { pattern_rows: rows, ..Query::default() }),
             view: View { window, ..View::default() }, displayed: Vec::new(), items: Arc::default(), input_page: 0 };
+        #[cfg(target_arch = "wasm32")]
+        crate::transfer_index::request();
         self.sessions.lock().unwrap().insert(click.player, session.clone());
         self.sync(host, click.player, session, true);
         Some(crate::swing_and_consume(host, click.player, click.hand))
@@ -729,8 +731,8 @@ fn transfer_draft(host: &dyn Host, session: &Session, id: &str) -> Option<(Mode,
     modes.rotate_left(session.mode as usize);
     for mode in modes {
         let Some(kind) = mode.recipe_type() else { continue; };
-        let recipes = host.recipes_of_type(kind);
-        let Some(recipe) = recipes.iter().find(|recipe| recipe.id == id) else { continue; };
+        let Some(found) = crate::transfer_index::find(host, kind, id) else { continue; };
+        let recipe = &found;
         let inputs: Vec<(usize, &Ingredient)> = match recipe.rule.as_ref() {
             Some(RecipeRule::SmithingTransform { template, base, addition, .. }) => {
                 [(3, template.as_ref()), (4, Some(base)), (5, addition.as_ref())].into_iter().filter_map(|(slot, item)| Some((slot, item?))).collect()
