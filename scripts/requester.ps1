@@ -1,12 +1,16 @@
 #Requires -Version 7.0
 param([Parameter(Mandatory)][string]$Packages,
 [string]$Runtime="$env:APPDATA/horizon-launcher/versions/nightly-2026-12-25-0342a42",
-[switch]$WithInstalled, [switch]$Lab)
+[switch]$WithInstalled, [switch]$Lab, [switch]$Chemicals)
 $ErrorActionPreference='Stop'
 $run=New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("ae2-requester-"+[guid]::NewGuid().ToString('N')))
 $mods=New-Item -ItemType Directory -Path "$run/game/horizon-mods" -Force
 Write-Host "Logs in $run"
 $ids=@('ae2_horizon','me_requester_lite')
+if($Chemicals){
+    $ids+='ae2_chemicals'
+    Copy-Item -LiteralPath "$Packages/ae2_chemicals.hmod" -Destination $mods.FullName
+}
 if($Lab){
     $ids+='ae2_lab'
     Copy-Item -LiteralPath "$Packages/ae2_lab.hmod" -Destination $mods.FullName
@@ -21,7 +25,7 @@ foreach($id in 'ae2_horizon','me_requester_lite'){
     Copy-Item -LiteralPath "$Packages/$id.hmod" -Destination $mods.FullName
 }
 $ids|ForEach-Object {"mod.$($_):true"}|Set-Content "$run/game/horizon-mods.txt" -Encoding ascii
-$selected=$ids|Where-Object {$_ -in 'ae2_horizon','me_requester_lite','ae2_lab'}|ForEach-Object {"$($mods.FullName)/$($_).hmod"}
+$selected=$ids|Where-Object {$_ -in 'ae2_horizon','me_requester_lite','ae2_lab','ae2_chemicals'}|ForEach-Object {"$($mods.FullName)/$($_).hmod"}
 python "$PSScriptRoot/check-addons.py" @selected
 if($LASTEXITCODE){throw 'Add-ons must be compiled against the supplied AE2 build'}
 $actual=$Runtime
@@ -135,6 +139,9 @@ try {
     Control setblock 3 140 -1 ae2:4k_crafting_storage | Out-Null
     Control setblock 4 140 -1 ae2:crafting_accelerator | Out-Null
     Control command item replace block 1 140 0 container.0 with ae2:item_storage_cell_1k | Out-Null
+    if($Chemicals){
+        Control command item replace block 1 140 0 container.9 with ae2_chemicals:chemical_storage_cell_1k | Out-Null
+    }
     Control give ae2:blank_pattern 1 | Out-Null
     Control give minecraft:oak_log 3 | Out-Null
 
@@ -197,6 +204,11 @@ try {
     if($Lab){
         $cell=(Control command data get block 1 140 0 Items).chat -join ' '
         if($cell -notmatch 'ae2_lab:stones".*25L'){throw "Cell lost stock after reload. $cell"}
+    }
+    if($Chemicals){
+        $cell=(Control command data get block 1 140 0 Items).chat -join ' '
+        if($cell -notmatch 'ae2_chemicals:chemical_storage_cell_1k'){throw "Missing chemical cell after reload. $cell"}
+        Write-Host 'PASS - chemical and item cells in the same drive after reload'
     }
     Write-Host 'PASS - requester restored its target without a duplicate job'
 }finally{Stop-World $launch}
