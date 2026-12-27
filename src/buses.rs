@@ -294,6 +294,11 @@ impl Buses {
                                     && seen.insert(key.clone()) && let Some(icon)=crate::storage::fluid_icon(host,&key,1000) {icons.push(icon);}
                             }
                         }
+                        if let Some(port)=session.level.capability(host,&crate::api::RESOURCE_PORT,target,Some(face.opposite())){
+                            for (key,n) in crate::api::port_keys(host,&port){
+                                if seen.insert(key.clone()) && let Some(icon)=crate::api::custom_icon(host,&key,n){icons.push(icon);}
+                            }
+                        }
                         let available=settings.available();
                         for (entry,icon) in settings.filters[..available].iter_mut().zip(icons) {
                             *entry=Some(icon);
@@ -322,7 +327,10 @@ impl Buses {
             }
         } else if event.mode != 0 || !matches!(event.button, 0 | 1) { return }
         else if index < FILTER_START + settings.available() {
-            let stack = if event.button==1 {crate::storage::fluid_filter(host,&cursor)} else {None}.or_else(||cursor.stack(host).and_then(|mut stack| {
+            let stack = if event.button==1 {
+                crate::api::container_filter(host,&cursor).and_then(|k|crate::api::custom_icon(host,&k,k.key_type().amount_per_unit()))
+                    .or_else(||crate::storage::fluid_filter(host,&cursor))
+            } else {None}.or_else(||cursor.stack(host).and_then(|mut stack| {
                 stack.set_count(1).ok()?;
                 Some(stack)
             }));
@@ -575,6 +583,22 @@ fn run(host: &mut dyn ServerHost, level: LevelRef, event: &mut BlockEntityTickEv
     let filters: Vec<_> = settings.filters[..settings.available()].iter().flatten().filter_map(|stack| crate::storage::display_key(host, stack)).collect();
     let fuzzy = settings.has(Card::Fuzzy).then_some(upgrades::FUZZY_MODES[usize::from(settings.fuzzy)]);
     let filter=PartitionList::build(&filters,fuzzy);
+    if let Some(port)=level.capability(host,&crate::api::RESOURCE_PORT,target,Some(face.opposite()))
+        && let Some(info)=crate::api::resource_type(&port.kind(host)){
+        let import=kind==Kind::Import;
+        let candidates=if import{crate::api::port_keys(host,&port)}
+            else if kind==Kind::Export && !(settings.craft_only && settings.has(Card::Crafting)){
+                filters.iter().map(|k|(k.clone(),i64::from(u32::MAX))).collect()
+            }else{Vec::new()};
+        let budget=budget.saturating_mul(info.per_unit);
+        let start=cycle as usize % candidates.len().max(1);
+        for (key,n) in candidates.iter().cycle().skip(start).take(candidates.len()){
+            if key.key_type()!=crate::core::KeyType::Custom(info.id) ||
+                (import && !filter.is_empty() && filter.is_listed(key)==settings.has(Card::Inverter)){continue;}
+            let mut snapshot=Storage::from_network(host,level,network);
+            if crate::api::move_resource(host,network,&mut snapshot,&port,key,(*n).min(i64::from(budget)) as u32,import)>0{return;}
+        }
+    }
     if let Some(handler)=fluids {
         let fluid_budget=network.fluid_limit(host,[1_u32,8,32,64,96][count].saturating_mul(1000));
         match kind {

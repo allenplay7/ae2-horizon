@@ -159,10 +159,15 @@ pub(crate) fn displayed_fluid(stack:&ItemStack)->Option<(AeKey,u32)> {
 }
 
 pub(crate) fn display_key(host:&dyn Host,stack:&ItemStack)->Option<AeKey> {
+    if let Some(patch)=stack.components()
+        && let Some(Tag::String(encoded))=patch.as_nbt().get(&CUSTOM_DATA.into()).and_then(|tag|tag.get("ae2:resource_display")){
+        return parse_key(&encoded.to_string().ok()?).filter(|k|matches!(k.key_type(),KeyType::Custom(_)));
+    }
     displayed_fluid(stack).map(|(key,_)|key).or_else(||key_for_stack(host,stack))
 }
 
 pub(crate) fn display_resource(host:&dyn Host,key:&AeKey,amount:u32)->Option<ItemStack> {
+    if matches!(key.key_type(),KeyType::Custom(_)){return crate::api::custom_icon(host,key,i64::from(amount));}
     if key.key_type()==KeyType::Fluids {fluid_icon(host,key,amount)} else {stack_for_key(host,key,amount)}
 }
 
@@ -664,6 +669,12 @@ impl Storage {
                     storage.external.push(id);
                     }
                 }
+                if let Some(port)=level.capability(host,&crate::api::RESOURCE_PORT,target,Some(face.opposite()))
+                    && let Some(inventory)=crate::api::PortStorage::new(host,port,config.clone()){
+                    let id=(storage.cells.len()+storage.external.len()) as u64;
+                    storage.network.mount(id,config.priority,Box::new(inventory));
+                    storage.external.push(id);
+                }
                 if let Some(handler)=level.capability(host,&FLUIDS,target,Some(face.opposite())) && handler.size(host)>0 {
                     let id=(storage.cells.len()+storage.external.len()) as u64;
                     let inventory=ExternalInventory::new(host,handler,config,target_entity);
@@ -711,6 +722,8 @@ impl Storage {
                 inventory.prepare_insert(host, key);
             } else if let Some(subnet)=storage.as_any().downcast_mut::<SubnetworkStorage>() {
                 subnet.storage.prepare_insert(host,key);
+            } else if let Some(port)=storage.as_any().downcast_mut::<crate::api::PortStorage>(){
+                port.prepare(host,key);
             } else if let Some(plane)=storage.as_any().downcast_mut::<crate::parts::FormationStorage>() {
                 plane.prepare_insert(host,key);
             }
@@ -767,6 +780,8 @@ impl Storage {
                 if inventory.write(host, tx)? && let Some(entity) = inventory.entity && !changed.contains(&entity) { changed.push(entity); }
             } else if let Some(plane)=storage.as_any().downcast_mut::<crate::parts::FormationStorage>() {
                 plane.write(host, tx)?;
+            } else if let Some(port)=storage.as_any().downcast_mut::<crate::api::PortStorage>(){
+                port.commit(host,tx)?;
             } else if let Some(addon)=storage.as_any().downcast_mut::<crate::api::Mounted>() {
                 if addon.3 && !addon.0.commit(host,tx,addon.1,addon.2){return Err(());}
             } else if let Some(subnet)=storage.as_any().downcast_mut::<SubnetworkStorage>() {

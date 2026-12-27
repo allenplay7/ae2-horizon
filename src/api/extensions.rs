@@ -102,6 +102,13 @@ pub(crate) fn custom_icon(h: &dyn Host, k: &AeKey, count: i64) -> Option<ItemSta
     ];
     icon.set_display(h, Some(&Text::literal(k.id())), &lore)
         .ok()?;
+    let mut patch=icon.components().map(Compound::from).unwrap_or_default();
+    let mut data=match patch.remove(&"minecraft:custom_data".into()){
+        Some(Tag::Compound(data))=>data,_=>Compound::new()
+    };
+    data.insert("ae2:resource_display".into(),Tag::String(encode_key(k).as_str().into()));
+    patch.insert("minecraft:custom_data".into(),Tag::Compound(data));
+    icon.set_components(patch).ok()?;
     Some(icon)
 }
 /// Models face north. The cable renderer rotates the part to the mounted face.
@@ -329,6 +336,13 @@ impl StorageCell for crate::core::BasicCellInventory {
     fn io_kind(&self) -> KeyType {
         self.cell_type().key_type
     }
+    fn is_preferred_for(&self, key:&AeKey)->bool {
+        crate::grid::MeStorage::is_preferred_for(self,key)
+    }
+    fn capacity(&self)->Option<i64>{
+        let spec=self.cell_type();
+        Some((spec.total_bytes-spec.bytes_per_type).max(0)*spec.key_type.amount_per_byte())
+    }
     fn status(&self) -> CellState {
         self.status()
     }
@@ -345,7 +359,7 @@ impl StorageCell for crate::core::BasicCellInventory {
     }
     fn persist(&mut self, _: &dyn Host, stack: &mut ItemStack) -> bool {
         self.persist()
-            .is_some_and(|s| storage::write_inventory(stack, &s).is_ok())
+            .is_none_or(|s| storage::write_inventory(stack, &s).is_ok())
     }
 }
 pub fn cell_filters(s: &ItemStack) -> Vec<AeKey> {

@@ -1,11 +1,16 @@
 """Create the runnable example outside the AE2 package source paths."""
+import argparse
 from pathlib import Path
 import sys
 import shutil
 
 root = Path(__file__).resolve().parents[1]
-template = root / "examples" / "ae2_lab"
-destination = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root / "target" / "ae2_lab"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("destination", nargs="?", type=Path)
+parser.add_argument("--example", choices=["ae2_lab", "ae2_chemicals"], default="ae2_lab")
+args = parser.parse_args()
+template = root / "examples" / args.example
+destination = args.destination.resolve() if args.destination else root / "target" / args.example
 if destination.is_relative_to(root) and not destination.is_relative_to(root / "target"):
     sys.exit("Choose a sibling directory or a directory inside target")
 destination.mkdir(parents=True, exist_ok=False)

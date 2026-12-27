@@ -1,0 +1,104 @@
+//! Test fixture only. Run in an isolated world.
+mod ports;
+use mod_api::*;
+use ports::{ME_RESOURCE_GRID, RESOURCE_PORT, ResourcePort};
+
+struct Tank(BlockSide);
+impl Tank {
+    fn amount_now(&self, h: &mut dyn ServerHost) -> Option<u32> {
+        let data = h.block_entity(self.0.level,self.0.pos)?.data(h)?;
+        match data.get(&"test_oxygen".into()) {
+            Some(Tag::Int(n)) => u32::try_from(*n).ok().filter(|&n| n <= 1000),
+            None => Some(0),
+            _ => None,
+        }
+    }
+    fn put(&self, h:&mut dyn ServerHost, value:u32)->bool {
+        let Some(be)=h.block_entity(self.0.level,self.0.pos) else{return false};
+        let mut data=Compound::new();
+        data.insert("test_oxygen".into(),Tag::Int(value as i32));
+        be.merge_data(h,data).is_ok()
+    }
+}
+impl ResourcePort for Tank {
+    fn kind(&self,_:&mut dyn ServerHost)->String { KIND.into() }
+    fn slots(&self,_:&mut dyn ServerHost)->u32 { 1 }
+    fn resource(&self,_:&mut dyn ServerHost,_:u32)->String { GAS.into() }
+    fn amount(&self,h:&mut dyn ServerHost,_:u32)->i64 { i64::from(self.amount_now(h).unwrap_or(0)) }
+    fn insert(&self,h:&mut dyn ServerHost,tx:&Transaction,id:&str,n:u32)->u32 {
+        if h.transaction_current().as_ref()!=Some(tx) || id!=GAS{return 0;}
+        let Some(old)=self.amount_now(h) else{return 0};
+        let n=n.min(1000-old);
+        if n>0 && self.put(h,old+n){n}else{0}
+    }
+    fn extract(&self,h:&mut dyn ServerHost,tx:&Transaction,id:&str,n:u32)->u32 {
+        if h.transaction_current().as_ref()!=Some(tx) || id!=GAS{return 0;}
+        let Some(old)=self.amount_now(h) else{return 0};
+        let n=old.min(n);
+        if n>0 && self.put(h,old-n){n}else{0}
+    }
+}
+
+
+#[derive(Default)]
+struct Probe;
+const KIND: &str = "appmek:chemical";
+const GAS: &str = "mekanism:oxygen";
+
+#[mod_api::horizon_mod]
+impl Hooks for Probe {
+    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        let barrel=r.block_key("minecraft:barrel");
+        r.block_capability(&RESOURCE_PORT,&barrel,|_,at,_,be|{
+            be.filter(|_|at.side==Some(Direction::East)).map(|_|Box::new(Tank(at)) as Box<dyn ResourcePort>)
+        });
+    }
+
+    fn level_tick_post(&self, side: HostSide<'_>, event: &mut LevelTickPostEvent) {
+        let HostSide::Server(h) = side else { return; };
+        let level = event.level;
+        if level.game_time(h).unwrap_or(1) % 20 != 0 { return; }
+        let Some(port) = level.capability(h, &ME_RESOURCE_GRID, [0,140,1], None) else { return; };
+        let Some(before) = port.count(h, KIND, GAS) else { return; };
+        let Ok(file) = ConfigPath::new("chemical-test.txt") else { return; };
+        if level.block(h,[-2,140,0]).is_some_and(|b| b.id(h)=="minecraft:barrel"){
+            let _=h.world_data_files().write(&file,format!("bus={before}").as_bytes());
+            return;
+        }
+        if before == 750 {
+            let _ = h.world_data_files().write(&file, b"saved=750");
+            return;
+        }
+        if before != 0 { return; }
+        let capacity = h.transaction(|h, tx| {
+            let capacity = port.transfer(h,tx,KIND,GAS,u32::MAX,true,true).ok_or(())?;
+            if capacity != 8_128_000 { return Err(()); }
+            for id in ["mekanism:polonium", "mekanism:plutonium", "mekanism:nuclear_waste",
+                       "mekanism:spent_nuclear_waste", "example:unknown"] {
+                if port.transfer(h,tx,KIND,id,500,true,false) != Some(0) { return Err(()); }
+            }
+            if port.count(h,KIND,GAS) != Some(0) { return Err(()); }
+            Ok(capacity)
+        });
+        if capacity.is_err() {
+            let _ = h.world_data_files().write(&file, b"capacity or admission failed");
+            return;
+        }
+        let rolled = h.transaction(|h,tx| {
+            let n = port.transfer(h,tx,KIND,GAS,123,true,false);
+            Err::<(),_>(n)
+        });
+        if rolled != Err(Some(123)) || port.count(h,KIND,GAS) != Some(0) {
+            let _ = h.world_data_files().write(&file, b"rollback failed");
+            return;
+        }
+        let done = h.transaction(|h,tx| {
+            if port.transfer(h,tx,KIND,GAS,1000,true,false) != Some(1000)
+                || port.transfer(h,tx,KIND,GAS,250,false,false) != Some(250)
+                || port.count(h,KIND,GAS) != Some(750) { return Err(()); }
+            Ok(())
+        });
+        let msg = if done.is_ok() { "saved=750" } else { "transfer failed" };
+        let _ = h.world_data_files().write(&file,msg.as_bytes());
+    }
+}

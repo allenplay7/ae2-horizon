@@ -304,8 +304,27 @@ impl MeGridStatus for GridStatus {
     }
 }
 
+impl MeResourceGrid for GridStatus {
+    fn count(&self,host:&mut dyn ServerHost,kind:&str,id:&str)->Option<i64>{
+        let key=super::resources::plain_key(kind,id)?;
+        Some(self.current(host)?.amount(host,&key))
+    }
+    fn transfer(&self,host:&mut dyn ServerHost,tx:&Transaction,kind:&str,id:&str,amount:u32,into_grid:bool,simulate:bool)->Option<u32>{
+        if host.transaction_current().as_ref()!=Some(tx){return None;}
+        let key=super::resources::plain_key(kind,id)?;
+        let net=self.current(host)?;
+        let mode=if simulate{Actionable::Simulate}else{Actionable::Modulate};
+        let moved=if into_grid{net.insert(host,tx,&key,i64::from(amount),mode)}
+            else{net.extract(host,tx,&key,i64::from(amount),mode)};
+        u32::try_from(moved.ok()?).ok().filter(|n|*n<=amount)
+    }
+}
+
 pub(crate) fn register_grid_status(r: &mut dyn Registrar) {
     let block = r.block_key(crate::interface::BLOCK);
+    r.block_capability(&ME_RESOURCE_GRID, &block, |_, at, _, be| {
+        be.map(|_| Box::new(GridStatus(at)) as Box<dyn MeResourceGrid>)
+    });
     r.block_capability(&ME_GRID_STATUS, &block, |_, at, _, be| {
         be.map(|_| Box::new(GridStatus(at)) as Box<dyn MeGridStatus>)
     });

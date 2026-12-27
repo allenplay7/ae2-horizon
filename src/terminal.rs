@@ -747,7 +747,7 @@ pub(crate) fn fluid_click(
 )->bool {
     use crate::{core::KeyType,storage::{fluid_for_key,key_for_fluid}};
     if !matches!(event.mode,PICKUP|QUICK_MOVE) {return false;}
-    if selected.is_some_and(|k|matches!(k.key_type(),KeyType::Custom(_))){return true;}
+    if crate::api::container_click(host,network,storage,cursor,selected,event.mode==PICKUP && event.button==1){return true;}
     let fluid=selected.filter(|key|key.key_type()==KeyType::Fluids);
     if event.mode==PICKUP && event.button==1
         && let Some(handler)=cursor.capability(host,&ITEM_FLUIDS)

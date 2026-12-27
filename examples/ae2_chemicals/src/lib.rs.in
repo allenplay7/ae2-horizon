@@ -1,0 +1,108 @@
+//! Chemical cells using only the public AE2 API.
+use ae2_horizon::api::{self, AeKey, ResourceCell, ResourceType};
+use mod_api::*;
+
+const KIND: &str = "appmek:chemical";
+const CELLS: [(&str, u32); 5] = [
+    ("ae2_chemicals:chemical_storage_cell_1k", 1),
+    ("ae2_chemicals:chemical_storage_cell_4k", 4),
+    ("ae2_chemicals:chemical_storage_cell_16k", 16),
+    ("ae2_chemicals:chemical_storage_cell_64k", 64),
+    ("ae2_chemicals:chemical_storage_cell_256k", 256),
+];
+
+// Mekanism: Horizon Edition v0.6.0. Excludes the empty sentinel and
+// radioactive entries. Unknown chemicals require an explicit review.
+const ALLOWED: &[&str] = &[
+    "mekanism:antimatter",
+    "mekanism:aqua",
+    "mekanism:bio",
+    "mekanism:black",
+    "mekanism:blue",
+    "mekanism:brine",
+    "mekanism:brown",
+    "mekanism:carbon",
+    "mekanism:chlorine",
+    "mekanism:clean_copper",
+    "mekanism:clean_gold",
+    "mekanism:clean_iron",
+    "mekanism:clean_lead",
+    "mekanism:clean_osmium",
+    "mekanism:clean_tin",
+    "mekanism:clean_uranium",
+    "mekanism:cyan",
+    "mekanism:dark_red",
+    "mekanism:diamond",
+    "mekanism:dirty_copper",
+    "mekanism:dirty_gold",
+    "mekanism:dirty_iron",
+    "mekanism:dirty_lead",
+    "mekanism:dirty_osmium",
+    "mekanism:dirty_tin",
+    "mekanism:dirty_uranium",
+    "mekanism:ethene",
+    "mekanism:fissile_fuel",
+    "mekanism:fungi",
+    "mekanism:gold",
+    "mekanism:gray",
+    "mekanism:green",
+    "mekanism:hydrofluoric_acid",
+    "mekanism:hydrogen",
+    "mekanism:hydrogen_chloride",
+    "mekanism:light_blue",
+    "mekanism:light_gray",
+    "mekanism:lime",
+    "mekanism:lithium",
+    "mekanism:magenta",
+    "mekanism:orange",
+    "mekanism:osmium",
+    "mekanism:oxygen",
+    "mekanism:pink",
+    "mekanism:purple",
+    "mekanism:red",
+    "mekanism:redstone",
+    "mekanism:refined_obsidian",
+    "mekanism:sodium",
+    "mekanism:steam",
+    "mekanism:sulfur_dioxide",
+    "mekanism:sulfur_trioxide",
+    "mekanism:sulfuric_acid",
+    "mekanism:superheated_sodium",
+    "mekanism:tin",
+    "mekanism:uranium_hexafluoride",
+    "mekanism:uranium_oxide",
+    "mekanism:water_vapor",
+    "mekanism:white",
+    "mekanism:yellow",
+    "mekanismgenerators:deuterium",
+    "mekanismgenerators:fusion_fuel",
+    "mekanismgenerators:tritium",
+];
+
+fn safe(key: &AeKey) -> bool {
+    key.components().is_empty() && ALLOWED.binary_search(&key.id()).is_ok()
+}
+
+fn icon(host: &dyn Host, _: &AeKey) -> Option<ItemStack> {
+    let tank = Identifier::parse("mekanism:basic_chemical_tank").ok()?;
+    let fallback = Identifier::parse("minecraft:glass_bottle").ok()?;
+    Some(ItemStack::of(host.item_key(&tank).or_else(|| host.item_key(&fallback))?))
+}
+
+#[derive(Default)]
+struct ChemicalCells;
+
+#[mod_api::horizon_mod]
+impl Hooks for ChemicalCells {
+    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        if !api::compatible(0, 5) || !api::register_resource_type(ResourceType {
+            id: KIND, unit: "B", per_unit: 1000, per_ae: 125, per_byte: 8000,
+        }) { return; }
+        api::register_resource_icon(KIND, icon);
+        for (id, kib) in CELLS {
+            api::register_resource_cell(id, ResourceCell {
+                item: r.item_key(id), kind: KIND, kib, types: 5, accepts: safe,
+            });
+        }
+    }
+}

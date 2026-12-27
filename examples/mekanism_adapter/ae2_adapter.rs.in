@@ -1,0 +1,44 @@
+//! Optional adapter compiled *within* Mekanism: Horizon Edition v0.6.0.
+use crate::ae2_ports::ResourcePort;
+use crate::transfer::ChemicalHandler;
+use mod_api::{ServerHost, Transaction};
+use std::sync::OnceLock;
+
+pub(crate) struct Adapter<T>(pub T);
+
+fn valid(id: &str) -> bool {
+    static IDS: OnceLock<Vec<String>> = OnceLock::new();
+    id != "mekanism:empty" && IDS.get_or_init(crate::chemical::ids).iter().any(|x| x == id)
+}
+
+impl<T: ChemicalHandler> ResourcePort for Adapter<T> {
+    fn kind(&self, _: &mut dyn ServerHost) -> String {
+        "appmek:chemical".into()
+    }
+
+    fn slots(&self, h: &mut dyn ServerHost) -> u32 {
+        self.0.tanks(h).min(256) as u32
+    }
+
+    fn resource(&self, h: &mut dyn ServerHost, slot: u32) -> String {
+        if slot >= self.slots(h) { return String::new(); }
+        self.0.contents(h, slot as usize).map(|s| s.id).unwrap_or_default()
+    }
+
+    fn amount(&self, h: &mut dyn ServerHost, slot: u32) -> i64 {
+        if slot >= self.slots(h) { return 0; }
+        self.0.contents(h, slot as usize)
+            .map_or(0, |s| s.amount.min(i64::MAX as u64) as i64)
+    }
+
+    fn insert(&self, h: &mut dyn ServerHost, tx: &Transaction, id: &str, n: u32) -> u32 {
+        if n == 0 || !valid(id) || h.transaction_current().as_ref() != Some(tx) { return 0; }
+        self.0.insert(h, tx, id, u64::from(n)) as u32
+    }
+
+    fn extract(&self, h: &mut dyn ServerHost, tx: &Transaction, id: &str, n: u32) -> u32 {
+        if n == 0 || !valid(id) || h.transaction_current().as_ref() != Some(tx) { return 0; }
+        self.0.extract(h, tx, Some(id), u64::from(n))
+            .filter(|s| s.id == id).map_or(0, |s| s.amount as u32)
+    }
+}

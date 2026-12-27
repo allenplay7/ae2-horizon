@@ -86,7 +86,7 @@ pub enum AmountFormat {
 }
 
 /// `AEKeyType`: items or fluids. AE2's two built-in key spaces (`ae2:i` and `ae2:f`).
-/// Non-exhaustive for add-ons (api.rs): add-on key types (Mekanism chemicals) can come later.
+/// Add-ons register custom resource types through the public API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum KeyType {
@@ -1004,7 +1004,7 @@ impl BasicCellInventory {
     /// `insert`: how much of `amount` goes in. A void card claims all of what the partition
     /// accepts, the rest being destroyed.
     pub fn insert(&mut self, what: &AeKey, amount: i64, mode: Actionable) -> i64 {
-        if amount == 0 || what.key_type() != self.cell.key_type {
+        if amount <= 0 || what.key_type() != self.cell.key_type {
             return 0;
         }
         if !self.partition_list.matches_filter(what, self.partition_mode) {
@@ -1047,6 +1047,7 @@ impl BasicCellInventory {
 
     /// `extract`: how much of `amount` comes out.
     pub fn extract(&mut self, what: &AeKey, amount: i64, mode: Actionable) -> i64 {
+        if amount <= 0 { return 0; }
         let current_amount = self.amount_of(what);
         if current_amount <= 0 {
             return 0;

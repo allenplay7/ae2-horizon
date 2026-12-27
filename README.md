@@ -1,6 +1,12 @@
 # Applied Energistics 2 para Horizon
 
-Prévia `0.8.7-preview.13` para Horizon [Nightly 0342a42](https://github.com/horizon-rust/horizon/commit/0342a42bd8279d6d5ba4b06ef6f3271b797f5667) de 25/12/2026, Minecraft 26.4.1. A referência para esta linha do jogo é o [AE2 NeoForge 26.4.1-alpha](https://modrinth.com/mod/ae2/version/4pgZQmq7). Atualize o jogo antes de substituir o pacote antigo. Deixe apenas uma versão do AE2 em `horizon-mods`.
+Prévia `0.8.7-preview.13.1` para Horizon [Nightly 0342a42](https://github.com/horizon-rust/horizon/commit/0342a42bd8279d6d5ba4b06ef6f3271b797f5667) de 25/12/2026, Minecraft 26.4.1. A referência para esta linha do jogo é o [AE2 NeoForge 26.4.1-alpha](https://modrinth.com/mod/ae2/version/4pgZQmq7). Atualize o jogo antes de substituir o pacote antigo. Deixe apenas uma versão do AE2 em `horizon-mods`.
+
+## API 0.5 e células químicas
+
+A revisão 13.1 inclui um [addon de exemplo](examples/ae2_chemicals) e um [guia de integração com o Mekanism](docs/API_05.md). O exemplo acrescenta cinco células de 1k a 256k. Uma Interface ME pode receber ou fornecer recursos personalizados a outros mods por transação. Terminais e barramentos reconhecem recipientes e máquinas que oferecem o novo contrato.
+
+O Mekanism: Horizon Edition 0.6.0 publicado usa uma capacidade nativa própria. Para os tanques e tubos oferecerem a nova API, o lado nativo precisa incorporar o adaptador. Instalar só as células deixa essa parte indisponível. Recompile os addons vinculados junto com o AE2.
 
 ## Novidades da prévia 13
 
@@ -35,7 +41,7 @@ O jogo fornece a textura de base dos três pós. O pacote define as cores e os p
 
 Ao atualizar um mundo, escolha a opção de backup quando o Horizon avisar da mudança de versão. Para extensões, consulte as mudanças da [API 0.4](docs/API_04.md).
 
-A [API 0.4.0](docs/API_04.md) acrescenta uma consulta de energia, canais e estoque de itens simples pela Interface ME para addons independentes. A API vinculada permite acompanhar estoque, energia e pedidos de fabricação, escolher uma CPU e criar células, cartões e barramentos. Há um [exemplo completo](examples/ae2_lab) e um [guia em português e inglês](docs/ADDON_API.md).
+A [API 0.5.0](docs/API_05.md) oferece células e portas de recursos personalizados. A [API 0.4.0](docs/API_04.md) acrescenta uma consulta de energia, canais e estoque de itens simples pela Interface ME para addons independentes. A API vinculada permite acompanhar estoque, energia e pedidos de fabricação, escolher uma CPU e criar células, cartões e barramentos. Há um [exemplo completo](examples/ae2_lab) e um [guia em português e inglês](docs/ADDON_API.md).
 
 **Se usar o ME Requester Lite**, instale o pacote compilado junto com esta versão do AE2. Um pacote de outra compilação pode ser recusado mesmo com a versão correta no nome. Coloque o bloco `me_requester_lite:requester` na rede ME com energia e um canal disponível. Clique com o botão direito segurando a quantidade desejada de um item. Com a mão vazia, clique de novo para consultar o estado. Para testar, configure oito tábuas de carvalho e guarde três troncos na rede. Com o padrão, provedor, montador e CPU disponíveis, devem sobrar um tronco e oito tábuas. O exemplo é um mod separado de [Thomas Tse](https://github.com/thomasxd24/ae2-horizon-me-requester-lite).
 

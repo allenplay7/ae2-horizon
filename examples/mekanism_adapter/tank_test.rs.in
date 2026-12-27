@@ -1,0 +1,41 @@
+
+// Run in a test-only checkout of the native mod with SDK feature "testing".
+#[cfg(test)]
+#[test]
+fn ae2_tank_round_trip() {
+    use crate::ae2_ports::ResourcePort;
+    let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+    mod_api::__private::initialize().unwrap();
+    let mut fake = mod_api::testing::FakeHost::new();
+    let pos = [4, 64, 2];
+    fake.level.set_block(pos, "mekanism:basic_chemical_tank");
+    fake.level.block_entity(pos);
+    let level = fake.level.level();
+    let h: &mut dyn ServerHost = &mut fake;
+    let tank = crate::ae2_adapter::Adapter(SavedChemicals {
+        at: BlockSide { level, pos, side: Some(Direction::East) },
+        ports: Arc::new(ChemicalPorts {
+            capacities: vec![1000], inputs: vec![0], outputs: vec![0],
+            accepts: Box::new(|_, _| true),
+        }),
+        sides: None, tube: false, live: None,
+    });
+    assert_eq!(tank.slots(h), 1);
+    assert_eq!(tank.kind(h), "appmek:chemical");
+    let gas = "mekanism:oxygen";
+    h.transaction(|h, tx| {
+        assert_eq!(tank.insert(h,tx,"test:unknown",200), 0);
+        assert_eq!(tank.insert(h,tx,gas,1200), 1000);
+        assert_eq!(tank.insert(h,tx,"mekanism:hydrogen",200), 0);
+        assert_eq!(tank.extract(h,tx,"mekanism:hydrogen",200), 0);
+        assert_eq!(tank.extract(h,tx,gas,250), 250);
+        Ok::<(), ()>(())
+    }).unwrap();
+    assert_eq!(tank.resource(h,0),gas);
+    assert_eq!(tank.amount(h,0),750);
+    let _ = h.transaction(|h,tx| {
+        assert_eq!(tank.extract(h,tx,gas,500),500);
+        Err::<(), ()>(())
+    });
+    assert_eq!(tank.amount(h,0),750);
+}

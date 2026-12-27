@@ -105,10 +105,12 @@ impl Workbenches {
                 let carried = cursor.stack(host);
                 match index {
                     FILTER_START..CARD_START => {
-                        let kind=storage::cell_type(&stack.item().id(host));
+                        let kind=storage::cell_type(&stack.item().id(host)).or_else(||crate::api::custom_cell(&stack));
                         if index-FILTER_START>=kind.map_or(63, |k| k.total_types as usize) {return;}
                         let fluid=kind.is_some_and(|k| k.key_type==crate::core::KeyType::Fluids);
-                        let key=if fluid || (kind.is_none() && event.button==1) {
+                        let key=if let Some(crate::core::KeyType::Custom(id))=kind.map(|c|c.key_type){
+                            crate::api::container_filter(host,&cursor).filter(|k|k.key_type()==crate::core::KeyType::Custom(id))
+                        } else if fluid || (kind.is_none() && event.button==1) {
                             storage::fluid_filter(host,&cursor).as_ref().and_then(storage::displayed_fluid).map(|(key,_)|key)
                         } else {carried.as_ref().and_then(|stack|storage::key_for_stack(host,stack))};
                         if carried.is_none() || key.is_some() {
@@ -165,8 +167,8 @@ fn set_card(host: &mut dyn ServerHost, cell: &ItemPlace, source: &ItemPlace, sta
     }else if id==crate::view_cell::ID {
         if index>=2 || !matches!(incoming,None|Some(Card::Fuzzy|Card::Inverter)) {return;}
     } else {
-        let Some(kind)=storage::cell_type(&id) else{return;};
-        if index>=kind.upgrade_slots() || (kind.key_type==crate::core::KeyType::Fluids && incoming==Some(Card::Fuzzy)) {return;}
+        let Some(kind)=storage::cell_type(&id).or_else(||crate::api::custom_cell(&stack)) else{return;};
+        if index>=kind.upgrade_slots() || (kind.key_type!=crate::core::KeyType::Items && incoming==Some(Card::Fuzzy)) {return;}
     }
     let old = settings.cards[index];
     if old == incoming { return }
@@ -194,7 +196,7 @@ fn sync(host: &mut dyn ServerHost, player: u128, session: Session) {
     slots[CELL] = session.cell().stack(host);
     if let Some(stack) = slots[CELL].as_ref() {
         let settings = storage::cell_settings(stack);
-        let kind=storage::cell_type(&stack.item().id(host));
+        let kind=storage::cell_type(&stack.item().id(host)).or_else(||crate::api::custom_cell(&stack));
         for (index, filter) in settings.filters.iter().take(kind.map_or(63,|kind|kind.total_types as usize)).enumerate() {
             slots[index + FILTER_START] = filter.as_ref().and_then(|key| storage::display_resource(host, key, if key.key_type()==crate::core::KeyType::Fluids {1000}else{1}));
         }
@@ -219,7 +221,7 @@ pub(crate) fn inactive_slot(host:&dyn ClientHost,slot:usize)->bool {
     if !(FILTER_START..FUZZY).contains(&slot) { return false; }
     let Some(stack)=host.screen_menu().and_then(|menu|menu.slot(host,CELL).flatten()) else {return true;};
     let id=stack.item().id(host);
-    let kind=storage::cell_type(&id);
+    let kind=storage::cell_type(&id).or_else(||crate::api::custom_cell(&stack));
     if slot<CARD_START {
         return slot-FILTER_START>=kind.map_or(63,|c|c.total_types as usize);
     }
@@ -238,7 +240,7 @@ pub(crate) fn background(host: &dyn ClientHost, draw: &mut dyn DrawContext, scre
     upgrades::label(host, draw, "container.inventory", [x + 8.0, y + height - 95.0]);
     upgrades::empty_slot_icon(host, draw, CELL, [x + 152., y + position(CELL, height)[1]], [240.0, 0.0]);
     let Some(stack) = host.screen_menu().and_then(|menu| menu.slot(host, CELL).flatten()) else{return;};
-    let kind=storage::cell_type(&stack.item().id(host));
+    let kind=storage::cell_type(&stack.item().id(host)).or_else(||crate::api::custom_cell(&stack));
     if !is_cell(host,&stack) {return;}
     let settings=storage::cell_settings(&stack);
     let id=stack.item().id(host);
