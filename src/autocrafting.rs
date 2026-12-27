@@ -404,6 +404,19 @@ fn rebuilt_cpu_does_not_reuse_a_job_and_cancel_preserves_stock(){
     assert_eq!(saved.inventory.get(&key),7);
 }
 
+// Horizon 0342a42 rebuilds a block entity during replace_data. Its persistent
+// job survives but the menu slots are cleared until the next CPU tick. Keep
+// them on the same handle so open menus never receive an intervening zero page.
+fn save_cpu(host: &mut dyn ServerHost, cpu: BlockEntityRef, data: Compound) -> bool {
+    let slots = cpu.data_slots(host);
+    if cpu.replace_data(host, data) != Ok(true) { return false; }
+    if let Some(slots) = slots.filter(|values| !values.is_empty()) {
+        // Menu refresh is best effort. The job write already succeeded.
+        let _ = cpu.set_data_slots(host, slots);
+    }
+    true
+}
+
 pub(crate) fn request_with_cpu(host: &mut dyn ServerHost, level: LevelRef, network: &PoweredStorage,
     key: &AeKey, amount: u32, requester: Option<Requester>, selected: Option<Pos>, strategy: CalculationStrategy,
 ) -> bool {
@@ -441,7 +454,7 @@ pub(crate) fn request_with_cpu(host: &mut dyn ServerHost, level: LevelRef, netwo
     job.write(&mut data);
     let changed = host.transaction(|host, tx| {
         let changed = storage.write(host, tx)?;
-        if cpu.replace_data(host, data) != Ok(true) { return Err(()); }
+        if !save_cpu(host, cpu, data) { return Err(()); }
         Ok(changed)
     });
     let success = changed.is_ok();
@@ -493,7 +506,7 @@ fn craft(host: &mut dyn ServerHost, level: LevelRef, network: &PoweredStorage, c
     if modified {
         job.tasks.retain(|(_, count)| *count > 0);
         job.write(&mut data);
-        if cpu.replace_data(host, data.clone()) != Ok(true) { return; }
+        if !save_cpu(host, cpu, data.clone()) { return; }
     }
     for _ in job.work.len()..parallel.min(16) {
         let dispatched = job.tasks.iter().enumerate().find_map(|(index, (key, _))| {
@@ -539,7 +552,7 @@ fn craft(host: &mut dyn ServerHost, level: LevelRef, network: &PoweredStorage, c
         let result = host.transaction(|host, tx| {
             if !network.pay(host, tx, 5) { return Err(()); }
             if let Some(settings)=settings && be.replace_data(host,settings)!=Ok(true){return Err(());}
-            if machine.replace_data(host, machine_data) != Ok(true) || cpu.replace_data(host, data.clone()) != Ok(true) { return Err(()); }
+            if machine.replace_data(host, machine_data) != Ok(true) || !save_cpu(host, cpu, data.clone()) { return Err(()); }
             Ok(())
         });
         if result.is_err() { break; }
@@ -586,7 +599,7 @@ fn send_processing(host: &mut dyn ServerHost, level: LevelRef, network: &Powered
                 if armed && be.replace_data(host,settings.clone())!=Ok(true){return Err(());}
                 for (resource,amount) in &ingredients{if items.as_ref().ok_or(())?.insert_any(host,tx,resource,*amount)!=*amount{return Err(());}}
                 for (resource,amount) in &fluids{if tanks.as_ref().ok_or(())?.insert_any(host,tx,resource,*amount)!=*amount{return Err(());}}
-                if !network.pay(host, tx, 5) || cpu.replace_data(host, saved.clone()) != Ok(true) { return Err(()); }
+                if !network.pay(host, tx, 5) || !save_cpu(host, cpu, saved.clone()) { return Err(()); }
                 Ok(())
             });
             if sent.is_ok() {
@@ -611,7 +624,7 @@ pub(crate) fn accept_processing(host: &mut dyn ServerHost, level: LevelRef, netw
             job.pending.remove(key, i64::from(accepted));
             job.inventory.add(key, i64::from(accepted));
             job.write(&mut data);
-            if cpu.replace_data(host, data) != Ok(true) { return Err(()); }
+            if !save_cpu(host, cpu, data) { return Err(()); }
             remaining -= accepted;
             if remaining == 0 { return Ok(amount); }
         }
@@ -652,7 +665,7 @@ fn flush(host: &mut dyn ServerHost, level: LevelRef, network: &PoweredStorage, c
         if !modified { return Err(()); }
         let changed = storage.write(host, tx)?;
         job.write(&mut data);
-        if cpu.replace_data(host, data) != Ok(true) { return Err(()); }
+        if !save_cpu(host, cpu, data) { return Err(()); }
         Ok(changed)
     });
     terminal::mark_changed(host, changed);
@@ -794,7 +807,10 @@ impl BlockEntityPart for Machine {
             Self::Assembler => upgrades::machine_button(host, event, 199.0),
             Self::Cpu if !event.right && event.data.get(2).is_some_and(|&tasks| tasks != 0) && (160.0..180.0).contains(&event.at[1]) => {
                 if (163.0..213.0).contains(&event.at[0]) { Some(1) }
-                else if (103.0..153.0).contains(&event.at[0]) { Some(2) }
+                else if (103.0..153.0).contains(&event.at[0]) {
+                    // Two viewers can click the same button before either sees an update.
+                    Some(if event.data.get(4) == Some(&1) { 3 } else { 2 })
+                }
                 else { None }
             }
             Self::Cpu if !event.right && (218.0..232.0).contains(&event.at[0]) && (19.0..157.0).contains(&event.at[1]) => {
@@ -917,7 +933,7 @@ impl BlockEntityPart for Machine {
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
         if matches!(self,Self::Provider)&&matches!(event.context.id,3..=6){crate::provider::setting(&mut event.entity.nbt,event.context.id);return;}
         if matches!(self, Self::Assembler) { upgrades::machine_click(host, event); return; }
-        if !matches!(self, Self::Cpu) || !matches!(event.context.id, 1 | 2 | 100..=32767) { return; }
+        if !matches!(self, Self::Cpu) || !matches!(event.context.id, 1..=3 | 100..=32767) { return; }
         let Some(level) = host.level(host.dimension()) else { return; };
         // The menu callback borrows the clicked block entity and temporarily detaches it.
         // Resolve the whole cluster afterwards, including a job held by that exact block.
@@ -1074,9 +1090,14 @@ fn cpu_action(host: &mut dyn ServerHost, level: LevelRef, pos: Pos, action: i32)
         let job = Job::read(&data)?;
         Some((cpu, data, job))
     }) else { return; };
-    if action == 1 { job.cancel(); } else { job.paused = !job.paused; }
+    match action {
+        1 => job.cancel(),
+        2 if !job.paused => job.paused = true,
+        3 if job.paused => job.paused = false,
+        _ => return,
+    }
     job.write(&mut data);
-    let _ = cpu.replace_data(host, data);
+    save_cpu(host, cpu, data);
 }
 
 fn eject_assembly(host: &mut dyn ServerHost, level: LevelRef, pos: Pos) {
@@ -1450,7 +1471,7 @@ pub(crate) fn control_job(h:&mut dyn ServerHost,l:LevelRef,net:&PoweredStorage,i
         if j.sequence!=id.sequence{return false;}
         match action{JobAction::Pause=>j.paused=true,JobAction::Resume=>j.paused=false,JobAction::Cancel=>j.cancel()}
         j.write(&mut data);
-        return be.replace_data(h,data)==Ok(true)
+        return save_cpu(h, be, data)
     }
     false
 }
