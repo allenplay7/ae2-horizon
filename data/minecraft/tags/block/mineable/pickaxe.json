@@ -3,6 +3,7 @@
   "values": [
     "ae2:sky_stone_block",
     "ae2:mysterious_cube",
+    "ae2:not_so_mysterious_cube",
     "ae2:quartz_block",
     "ae2:damaged_budding_quartz",
     "ae2:chipped_budding_quartz",
@@ -13,6 +14,9 @@
     "ae2:large_quartz_bud",
     "ae2:quartz_cluster",
     "ae2:inscriber",
+    "ae2:charger",
+    "ae2:crank",
+    "ae2:growth_accelerator",
     "ae2:quartz_slab",
     "ae2:quartz_stairs",
     "ae2:quartz_wall",
