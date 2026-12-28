@@ -1311,9 +1311,54 @@ fn assembler_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut BlockE
     *event.reply = BlockEntityTickReply::Changed;
 }
 
+// Another HUD can replace an action-bar message immediately. Use private
+// chat, but coalesce repeated denials from a held tool or a vein break.
+#[derive(Default)]
+pub(crate) struct CpuNotices(Mutex<HashMap<(u128, &'static str), u8>>);
+
+impl CpuNotices {
+    fn first(&self, player: u128, reason: &'static str) -> bool {
+        let mut recent = self.0.lock().unwrap();
+        if let std::collections::hash_map::Entry::Vacant(slot) = recent.entry((player, reason)) {
+            slot.insert(60);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn tick_end(&self) {
+        self.0.lock().unwrap().retain(|_, ticks| {
+            *ticks -= 1;
+            *ticks != 0
+        });
+    }
+
+    pub(crate) fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+}
+
+#[test]
+fn cpu_notice_cooldown_is_per_player_and_reason() {
+    let notices = CpuNotices::default();
+    assert!(notices.first(1, "full"));
+    assert!(!notices.first(1, "full"));
+    assert!(notices.first(2, "full"));
+    assert!(notices.first(1, "tool"));
+    for _ in 0..59 {
+        notices.tick_end();
+        assert!(!notices.first(1, "full"));
+    }
+    notices.tick_end();
+    assert!(notices.first(1, "full"));
+    notices.clear();
+    assert!(notices.first(1, "full"));
+}
+
 // A loaded CPU is a unique stack. Its job is only attached during block_drops,
 // when it is too late to veto the break. Do not depend on a formed network.
-pub(crate) fn guard_cpu_break(host: &mut dyn ServerHost, event: &BreakBlockEvent<'_>) -> Flow {
+pub(crate) fn guard_cpu_break(notices: &CpuNotices, host: &mut dyn ServerHost, event: &BreakBlockEvent<'_>) -> Flow {
     if event.cancelled { return Flow::Continue; }
     let Some(state) = host.block_state_string(event.state) else { return Flow::Continue; };
     let id = state.split('[').next().unwrap_or_default();
@@ -1335,7 +1380,9 @@ pub(crate) fn guard_cpu_break(host: &mut dyn ServerHost, event: &BreakBlockEvent
     } else {
         return Flow::Continue;
     };
-    let _ = player.action_bar(host, Text::literal(message));
+    if notices.first(player.uuid(), message) {
+        let _ = player.tell(host, Text::literal(message));
+    }
     Flow::Cancel
 }
 

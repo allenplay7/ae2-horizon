@@ -90,6 +90,7 @@ pub(crate) fn swing_and_consume(host: &mut dyn ServerHost, player: u128, hand: H
 #[derive(Default)]
 struct Mod {
     cpu_drops: autocrafting::CpuDrops,
+    cpu_notices: autocrafting::CpuNotices,
     terminals: std::sync::Arc<terminal::Terminals>,
     buses: std::sync::Arc<buses::Buses>,
     bus_items: std::sync::OnceLock<[ItemKey; buses::Kind::COUNT]>,
@@ -432,7 +433,7 @@ impl Hooks for Mod {
 
     #[listener(priority = 100)]
     fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
-        autocrafting::guard_cpu_break(host, event)
+        autocrafting::guard_cpu_break(&self.cpu_notices, host, event)
     }
 
     fn left_click_block(&self, host: &mut dyn ServerHost, event: &mut LeftClickBlockEvent) -> Flow {
@@ -468,6 +469,7 @@ impl Hooks for Mod {
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
         if matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
             self.cpu_drops.tick_end();
+            self.cpu_notices.tick_end();
         }
         #[cfg(target_arch = "wasm32")]
         if matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
@@ -536,6 +538,7 @@ impl Hooks for Mod {
 
     fn server_stopping(&self, _: &mut dyn ServerHost, _: &mut ServerStoppingEvent) {
         self.cpu_drops.clear();
+        self.cpu_notices.clear();
         #[cfg(target_arch = "wasm32")]
         transfer_index::reset();
         self.compass.reset();
