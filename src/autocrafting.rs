@@ -1311,6 +1311,70 @@ fn assembler_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut BlockE
     *event.reply = BlockEntityTickReply::Changed;
 }
 
+// A loaded CPU is a unique stack. Its job is only attached during block_drops,
+// when it is too late to veto the break. Do not depend on a formed network.
+pub(crate) fn guard_cpu_break(host: &mut dyn ServerHost, event: &BreakBlockEvent<'_>) -> Flow {
+    if event.cancelled { return Flow::Continue; }
+    let Some(state) = host.block_state_string(event.state) else { return Flow::Continue; };
+    let id = state.split('[').next().unwrap_or_default();
+    if !CPU_BLOCKS.contains(&id) { return Flow::Continue; }
+    let Some(player) = host.players().acting_player() else { return Flow::Continue; };
+    let Some(level) = player.level(host) else { return Flow::Cancel; };
+    let Some(data) = host.block_entity(level, event.pos).and_then(|be| be.data(host))
+        else { return Flow::Continue; };
+    if !data.contains_key(&JOB_DATA.into()) { return Flow::Continue; }
+
+    let message = if player.is_creative(host) != Some(false) {
+        "Finish or cancel this crafting job before removing its CPU in Creative."
+    } else if player.has_correct_tool_for_drops(host, event.state) != Some(true) {
+        "Use a suitable pickaxe to recover this crafting job."
+    } else if !matches!(level.game_rule(host, "minecraft:block_drops"), Ok(Some(GameRuleValue::Bool(true)))) {
+        "Block drops must be enabled to recover this crafting job."
+    } else if !room_for_cpu(host, player, id) {
+        "Free an inventory slot before mining a CPU with a crafting job."
+    } else {
+        return Flow::Continue;
+    };
+    let _ = player.action_bar(host, Text::literal(message));
+    Flow::Cancel
+}
+
+fn room_for_cpu(host: &mut dyn ServerHost, player: PlayerRef, id: &str) -> bool {
+    let Some(slots) = player.inventory_slots(host) else { return false; };
+    let Some(probe) = storage::item_stack(host, id, 1) else { return false; };
+    has_writable_gap(slots.iter().map(|(slot, _)| *slot), |slot| {
+        // inventory_slots omits unconvertible items. A non-empty write refuses
+        // those slots. Always abort the probe, including on success.
+        let attempt: Result<(), bool> = host.transaction(|h, _| {
+            Err(player.set_inventory_slot(h, slot, Some(probe.clone())).is_ok())
+        });
+        matches!(attempt, Err(true))
+    })
+}
+
+fn has_writable_gap(occupied: impl Iterator<Item = u32>, mut writable: impl FnMut(u32) -> bool) -> bool {
+    let mut used = [false; 36];
+    for slot in occupied {
+        if let Some(at) = used.get_mut(slot as usize) { *at = true; }
+    }
+    (0..36).any(|slot| !used[slot as usize] && writable(slot))
+}
+
+#[test]
+fn loaded_cpu_needs_a_writable_main_slot() {
+    assert!(!has_writable_gap(0..36, |_| panic!("occupied slot probed")));
+    for gap in [0, 8, 9, 35] {
+        assert!(has_writable_gap((0..43).filter(|&i| i != gap), |slot| slot == gap));
+    }
+    assert!(!has_writable_gap(1..36, |_| false));
+    let mut probes = Vec::new();
+    assert!(has_writable_gap(1..35, |slot| {
+        probes.push(slot);
+        slot == 35
+    }));
+    assert_eq!(probes, [0, 35]);
+}
+
 pub(crate) fn drop_job(level: &dyn LevelHost, event: &mut BlockDropsEvent<'_>) {
     let Some(id) = level.state_block(event.state).filter(|id| CPU_BLOCKS.contains(id)) else { return; };
     let Some(mut data) = event.block_entity.and_then(|entity| level.block_entity_data(entity)) else { return; };

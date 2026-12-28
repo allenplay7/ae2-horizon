@@ -429,6 +429,11 @@ impl Hooks for Mod {
         quantum::explosion(host, event.entities);
     }
 
+    #[listener(priority = 100)]
+    fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
+        autocrafting::guard_cpu_break(host, event)
+    }
+
     fn left_click_block(&self, host: &mut dyn ServerHost, event: &mut LeftClickBlockEvent) -> Flow {
         // ConversionMonitorPart.onClicked: a left click takes items instead of digging.
         if parts::left_click(host, event.pos, event.face) { Flow::Cancel } else { Flow::Continue }
