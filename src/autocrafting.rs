@@ -1375,7 +1375,124 @@ fn loaded_cpu_needs_a_writable_main_slot() {
     assert_eq!(probes, [0, 35]);
 }
 
-pub(crate) fn drop_job(level: &dyn LevelHost, event: &mut BlockDropsEvent<'_>) {
+// AutoPickup handles entity_join_level and ignores drops with a preset target.
+// Only bind a CPU that actually reached item_spawn after those handlers ran.
+// No inventory write, replacement entity or persistent marker is needed.
+struct PendingDrop {
+    dimension: String,
+    position: [f64; 3],
+    resource: ItemResource,
+    breaker: u128,
+    ticks: u8,
+}
+
+#[derive(Default)]
+pub(crate) struct CpuDrops(Mutex<Vec<PendingDrop>>);
+
+impl CpuDrops {
+    fn remember(&self, dimension: &str, breaker: u128, drop: &ItemDrop) {
+        if drop.stack.count() != 1 || drop.target.is_some() || drop.thrower.is_some() { return; }
+        let mut pending = self.0.lock().unwrap();
+        // Joins can be deferred. Bound the number and lifetime of snapshots
+        // left by immediate collection or cancellation.
+        if pending.len() >= 64 { pending.remove(0); }
+        pending.push(PendingDrop {
+            dimension: dimension.to_owned(),
+            position: drop.position,
+            resource: ItemResource::of(&drop.stack),
+            breaker,
+            ticks: 2,
+        });
+    }
+
+    fn take(&self, dimension: &str, position: [f64; 3], stack: &ItemStack) -> Option<u128> {
+        if stack.count() != 1 { return None; }
+        let mut owner = None;
+        let mut matches = 0;
+        self.0.lock().unwrap().retain(|p| {
+            if p.dimension == dimension && p.position == position && p.resource.matches(stack) {
+                owner = Some(p.breaker);
+                matches += 1;
+                return false;
+            }
+            true
+        });
+        if matches == 1 { owner } else { None }
+    }
+
+    pub(crate) fn spawn(&self, host: &mut dyn ServerHost, event: &ItemSpawnEvent<'_>) {
+        if event.count != 1 || !CPU_BLOCKS.contains(&event.item) || self.0.lock().unwrap().is_empty() {
+            return;
+        }
+        let Some(item) = host.entity(event.entity).and_then(|e| host.item_entity(e)) else { return; };
+        let Some(stack) = item.stack(host) else { return; };
+        if let Some(owner) = self.take(host.dimension(), event.pos, &stack)
+            && item.target(host).is_none() && item.owner(host).is_none()
+        {
+            let _ = item.set_target(host, Some(owner));
+        }
+    }
+
+    pub(crate) fn tick_end(&self) {
+        self.0.lock().unwrap().retain_mut(|p| {
+            p.ticks -= 1;
+            p.ticks != 0
+        });
+    }
+
+    pub(crate) fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+}
+
+#[cfg(test)]
+mod cpu_drop_tests {
+    use super::*;
+
+    fn drop_for(sequence: i64) -> ItemDrop {
+        let mut host = mod_api::testing::FakeHost::new();
+        let id = "ae2:1k_crafting_storage";
+        host.registries.resolve_items([Identifier::parse(id).unwrap()]).unwrap();
+        let mut stack = storage::item_stack(&host, id, 1).unwrap();
+        let data = [("sequence".into(), Tag::Long(sequence))].into();
+        stack.set_components([("minecraft:block_entity_data".into(), Tag::Compound(data))].into()).unwrap();
+        ItemDrop::new(stack, [1.25, 64.0, -2.75], [0.0; 3], 10)
+    }
+
+    #[test]
+    fn only_the_exact_surviving_job_gets_a_target_once() {
+        let pending = CpuDrops::default();
+        let drop = drop_for(4);
+        pending.remember("world", 33, &drop);
+        assert_eq!(pending.take("other", drop.position, &drop.stack), None);
+        assert_eq!(pending.take("world", [1.5, 64.0, -2.75], &drop.stack), None);
+        assert_eq!(pending.take("world", drop.position, &drop_for(5).stack), None);
+        pending.tick_end();
+        assert_eq!(pending.take("world", drop.position, &drop.stack), Some(33));
+        assert_eq!(pending.take("world", drop.position, &drop.stack), None);
+    }
+
+    #[test]
+    fn stale_ambiguous_and_preassigned_drops_are_ignored() {
+        let pending = CpuDrops::default();
+        let mut drop = drop_for(7);
+        pending.remember("world", 1, &drop);
+        pending.tick_end();
+        pending.tick_end();
+        assert_eq!(pending.take("world", drop.position, &drop.stack), None);
+        pending.remember("world", 1, &drop);
+        pending.remember("world", 2, &drop);
+        assert_eq!(pending.take("world", drop.position, &drop.stack), None);
+        pending.remember("world", 1, &drop);
+        pending.clear();
+        assert_eq!(pending.take("world", drop.position, &drop.stack), None);
+        drop.target = Some(3);
+        pending.remember("world", 1, &drop);
+        assert_eq!(pending.take("world", drop.position, &drop.stack), None);
+    }
+}
+
+pub(crate) fn drop_job(pending: &CpuDrops, level: &dyn LevelHost, event: &mut BlockDropsEvent<'_>) {
     let Some(id) = level.state_block(event.state).filter(|id| CPU_BLOCKS.contains(id)) else { return; };
     let Some(mut data) = event.block_entity.and_then(|entity| level.block_entity_data(entity)) else { return; };
     let Some(mut job) = Job::read(&data) else { return; };
@@ -1386,7 +1503,11 @@ pub(crate) fn drop_job(level: &dyn LevelHost, event: &mut BlockDropsEvent<'_>) {
     if let Some(drop) = event.drops.first_mut() {
         let mut components = drop.stack.components().map(Compound::from).unwrap_or_default();
         components.insert("minecraft:block_entity_data".into(), Tag::Compound(saved));
-        let _ = drop.stack.set_components(components);
+        if drop.stack.set_components(components).is_ok()
+            && let Some(breaker) = event.breaker
+        {
+            pending.remember(event.dimension.key().id(), breaker, drop);
+        }
     }
 }
 

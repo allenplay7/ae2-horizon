@@ -89,6 +89,7 @@ pub(crate) fn swing_and_consume(host: &mut dyn ServerHost, player: u128, hand: H
 
 #[derive(Default)]
 struct Mod {
+    cpu_drops: autocrafting::CpuDrops,
     terminals: std::sync::Arc<terminal::Terminals>,
     buses: std::sync::Arc<buses::Buses>,
     bus_items: std::sync::OnceLock<[ItemKey; buses::Kind::COUNT]>,
@@ -418,7 +419,7 @@ impl Hooks for Mod {
     fn block_drops(&self, level: &dyn LevelHost, event: &mut BlockDropsEvent<'_>) -> Flow {
         power::retain_charge(level, event);
         interface::retain_drop(level,event);
-        autocrafting::drop_job(level, event);
+        autocrafting::drop_job(&self.cpu_drops, level, event);
         if let (Some(&items),Some(cable_items)) = (self.bus_items.get(),self.cable_items.get()) {
             cables::add_drops(level, event, items,cable_items,self.facade_item.get().copied());
         }
@@ -460,7 +461,14 @@ impl Hooks for Mod {
         Flow::Continue
     }
 
+    fn item_spawn(&self, host: &mut dyn ServerHost, event: &mut ItemSpawnEvent<'_>) {
+        self.cpu_drops.spawn(host, event);
+    }
+
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
+        if matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
+            self.cpu_drops.tick_end();
+        }
         #[cfg(target_arch = "wasm32")]
         if matches!(event.phase, ServerTickPhase::ServerTickEnd { .. }) {
             transfer_index::advance(host);
@@ -527,6 +535,7 @@ impl Hooks for Mod {
     }
 
     fn server_stopping(&self, _: &mut dyn ServerHost, _: &mut ServerStoppingEvent) {
+        self.cpu_drops.clear();
         #[cfg(target_arch = "wasm32")]
         transfer_index::reset();
         self.compass.reset();
