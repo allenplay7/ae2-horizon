@@ -1356,6 +1356,54 @@ fn cpu_notice_cooldown_is_per_player_and_reason() {
     assert!(notices.first(1, "full"));
 }
 
+// A pickup target only restricts players. Check both vanilla collection paths
+// before creating the drop, even when AutoPickup would normally intercept it.
+fn cpu_collector(host: &dyn ServerHost, level: LevelRef, pos: Pos) -> Option<&'static str> {
+    if level.block_state(host, neighbor(pos, Direction::Down)).is_some_and(|state| {
+        state.block().id(host) == "minecraft:hopper"
+            && state.property(&host.block_states(), "enabled").ok().flatten() == Some("true")
+    }) {
+        return Some("Lock the hopper below before mining a CPU with a crafting job.");
+    }
+    let [x, y, z] = pos.map(f64::from);
+    let nearby = level.entities_in(host, [x - 0.5, y - 2.0, z - 0.5], [x + 1.5, y + 1.0, z + 1.5])?;
+    for entity in nearby {
+        if host.minecart(entity).and_then(|cart| cart.hopper_enabled(host)) != Some(true)
+            || entity.is_alive(host) != Some(true) { continue; }
+        if let (Some(at), Some(bounds)) = (entity.position(host), entity.bounding_box(host))
+            && cart_reaches_drop(pos, at, bounds)
+        {
+            return Some("Move or disable the hopper minecart before mining a CPU with a crafting job.");
+        }
+    }
+    None
+}
+
+// Union of the possible fresh item boxes in the broken block. Match the
+// upper intake and the cart body scan. This cannot predict later movement.
+fn cart_reaches_drop(pos: Pos, [x, y, z]: [f64; 3], [lo, hi]: [[f64; 3]; 2]) -> bool {
+    let overlaps = |min: [f64; 3], max: [f64; 3]| (0..3).all(|i| {
+        let base = f64::from(pos[i]);
+        min[i] < base + 0.875 && max[i] > base + 0.125
+    });
+    overlaps([x - 0.5, y + 0.6875, z - 0.5], [x + 0.5, y + 2.0, z + 0.5])
+        || overlaps([lo[0] - 0.25, lo[1], lo[2] - 0.25], [hi[0] + 0.25, hi[1], hi[2] + 0.25])
+}
+
+#[test]
+fn cart_intake_has_strict_edges_and_a_separate_body_scan() {
+    let check = |x, y, z| cart_reaches_drop([-3, 17, 9], [x, y, z],
+        [[x - 0.49, y, z - 0.49], [x + 0.49, y + 0.7, z + 0.49]]);
+    assert!(check(-2.5, 16.0625, 9.5));
+    assert!(!check(-1.5, 16.0625, 9.5));
+    assert!(!check(-2.5, 16.0625, 8.625));
+    assert!(check(-2.5, 16.0625, 8.626));
+    assert!(!check(-2.5, 15.125, 9.5));
+    assert!(check(-2.5, 15.126, 9.5));
+    assert!(check(-1.5, 17.5, 9.5));
+    assert!(!check(-1.5, 17.875, 9.5));
+}
+
 // A loaded CPU is a unique stack. Its job is only attached during block_drops,
 // when it is too late to veto the break. Do not depend on a formed network.
 pub(crate) fn guard_cpu_break(notices: &CpuNotices, host: &mut dyn ServerHost, event: &BreakBlockEvent<'_>) -> Flow {
@@ -1377,6 +1425,8 @@ pub(crate) fn guard_cpu_break(notices: &CpuNotices, host: &mut dyn ServerHost, e
         "Block drops must be enabled to recover this crafting job."
     } else if !room_for_cpu(host, player, id) {
         "Free an inventory slot before mining a CPU with a crafting job."
+    } else if let Some(reason) = cpu_collector(host, level, event.pos) {
+        reason
     } else {
         return Flow::Continue;
     };
